@@ -1,0 +1,14 @@
+.git
+.venv
+venv
+.env
+*.env
+.claude
+.vscode
+**/__pycache__
+*.pyc
+fotos/*
+evidencias_backend
+evidencias_frontend
+Agritics_kit_visual
+*.pdf

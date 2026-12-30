@@ -29,6 +29,9 @@ agritics_app/
   back/                     # API FastAPI (75 endpoints en 21 routers)
     main.py                 #   app, ruta base /api/v1, Swagger en /docs
     init_db.py              #   crea colecciones con validadores $jsonSchema e índices (idempotente)
+    backup.py               #   respaldo de la base y fotos/ en un ZIP
+    restaurar.py            #   restaura un respaldo en una base nueva
+    limpiar_fotos.py        #   lista (o borra) los derivados de fotos/ que ya nadie usa
     datos_mongo.py          #   UNA corrida deja todo: año simulado 2026 (W02-W46) y la coyuntura
                             #   de la sustentación (W47 pagada, W48 por pagar y planeada, W49 programada)
     app/                    #   database.py, routers/, schemas/, reglas/
@@ -96,6 +99,100 @@ El seed crea un usuario por rol (la clave de demostración está en `back/datos_
 | `jaime` | Administrador | Lo del mayordomo y además pagar nómina, ventas/compras/gastos, caja, catálogos, reportes R1-R3, trazabilidad y Excel |
 | `junta` | Junta familiar | Reportes R1-R3 y nómina (solo lectura) |
 | `antonio` | Superusuario | Todo lo anterior y además usuarios y auditoría |
+
+### De dónde sale el ingreso de café
+
+La **venta** (el recibo de compraventa) mide lo producido y vendido: de ahí salen el reporte de
+producción (R1) y el ingreso estimado por lote. El **pago** de la Cooperativa es la plata que entra:
+la caja, el flujo de caja (R2), el margen y el ROI cuentan su neto, el día del pago. Una venta sin
+pago aparece en R2 como pendiente de cobro y no suma a la caja. La cuenta que muestra R2 cierra en
+cualquier rango:
+
+`por cobrar al empezar + ventas registradas = pagos recibidos + descuentos aplicados + pendiente`
+
+Llevar la caja así muestra algo real: cuando la Cooperativa paga tarde, la finca necesita más capital
+de trabajo. En los datos de demostración, los mismos gastos con los pagos llegando unos días después
+de cada venta (y cuatro ventas sin pagar) piden $10.000.000 más de aportes de los socios en el año.
+
+### Corregir y anular recibos de la Cooperativa
+
+En **Ventas, compras y gastos** cada venta de café y cada pago tiene **Corregir** y **Anular**. Nada se
+borra: anular marca el registro (`anulado`, `motivo_anulacion`, `anulado_por`, `fecha_anulacion`) y desde
+ahí deja de contar en caja, reportes, pendientes y alertas. El registro y su foto se siguen viendo en
+**Trazabilidad y Excel**, igual que las fotos reemplazadas al corregir.
+
+- El motivo es obligatorio y la anulación no se puede deshacer: si fue un error, se registra otra vez.
+- Una venta liquidada en un pago no se anula: primero se anula el pago, y sus pedidos vuelven a quedar
+  por cobrar.
+- El número de un recibo anulado queda libre. Los índices únicos solo miran los registros con
+  `anulado: false`, así que toda escritura en `venta_cafe` y `pagos_cooperativa` tiene que llevar ese campo.
+
+Una base creada antes de este cambio se actualiza una vez, con la API detenida:
+
+```powershell
+python -m back.init_db --actualizar-validadores
+```
+
+## Respaldo, restauración y limpieza de `fotos/`
+
+Las fotos viven en `fotos/`, en la raíz del proyecto; la base solo guarda su ruta. Los recibos traen
+**nombre, cédula y dirección del caficultor**. Por eso `fotos/` y `respaldos/` están en `.gitignore`: no
+se suben a git, y la app no las manda a ningún servicio externo. Si el proyecto está dentro de OneDrive,
+OneDrive sí sincroniza las dos carpetas. El ZIP de respaldo no va cifrado: cuídalo como a la base.
+
+### Respaldar
+
+```powershell
+python back/backup.py                       # queda en respaldos/respaldo_<base>_<fecha>-<hora>.zip
+python back/backup.py --destino E:\copias   # o en otra carpeta
+```
+
+Lleva la base completa y `fotos/` en el mismo ZIP, y lo verifica antes de darlo por bueno. No es automático.
+Córrelo, con nadie registrando en ese momento:
+
+- después de cargar, corregir o anular recibos;
+- después de pagar la nómina de la semana;
+- antes de actualizar la app, de correr `init_db` o de limpiar `fotos/`.
+
+**Un respaldo en esta misma carpeta de OneDrive protege de un borrado accidental, no de perder el
+computador.** Para eso, copia además el ZIP a otro lado, por ejemplo una memoria USB.
+
+### Restaurar
+
+```powershell
+python back/restaurar.py --desde respaldos/respaldo_agritics_20261229-201500.zip --base agritics_restaurada
+```
+
+Restaura en una base **nueva** y compara los documentos de cada colección con el respaldo. Las fotos quedan
+en `respaldos/fotos_<base>/`. Para usar esa base en la app, pon su nombre en `MONGO_DB` (`.env`) y copia
+esas fotos a `fotos/`.
+
+Sobre la base del `.env` se niega. Con `--forzar`, y la API detenida, pide escribir el nombre de la base,
+respalda lo que tenga y **reemplaza todo su contenido**; a `fotos/` solo le agrega las que falten.
+
+### Limpiar
+
+Cada recibo que se lee deja la foto original, una copia enderezada y, hasta que se confirma, la lectura.
+Lo que no se confirma se queda ahí sin que nadie lo use.
+
+```powershell
+python back/limpiar_fotos.py                # solo lista, no toca nada
+python back/limpiar_fotos.py --dias 60      # con otra antigüedad (por defecto, más de 30 días)
+python back/limpiar_fotos.py --borrar       # borra, si el último respaldo ya tiene esos archivos
+```
+
+Solo borra copias enderezadas y lecturas sin confirmar que ningún registro nombra; cuentan los registros
+anulados y las fotos reemplazadas al corregir. **Una foto original no se borra nunca**: las que quedaron sin
+registro se listan aparte. Con `--borrar` deja en `respaldos/` un `limpieza_AAAAMMDD.json` con lo que borró,
+lo que dejó y por qué.
+
+### Antes de publicar en Render
+
+El disco de un servicio en Render es efímero: sin un disco persistente, `fotos/` **se pierde en cada
+despliegue**. `render.yaml` pide uno montado en `/app/fotos` (1 GB, exige plan pago); sin ese bloque, o en
+el plan gratis, las fotos no sobreviven. Antes de publicar con datos reales hay que dejar resuelto y
+comprobado dónde persisten; es una tarea aparte. `respaldos/` queda por fuera de ese disco: un ZIP hecho en
+el servidor también se pierde si no se descarga.
 
 ## Credenciales y datos sensibles
 

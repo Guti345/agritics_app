@@ -80,10 +80,12 @@ async def corregir(
     reglas: Callable[[Entrada], None] | None = None,
     transformar: Callable[[dict], dict] | None = None,
     ocultar: tuple[str, ...] = (),
+    condicion: dict | None = None,
 ) -> dict:
     """PATCH auditado. Fusiona `cambios` con el documento actual, revalida TODO con el
     Create (mismas reglas y mensajes que al crear), aplica `reglas` de negocio, guarda
-    solo lo que cambió y deja una fila en auditoría por cada campo. Nada se borra."""
+    solo lo que cambió y deja una fila en auditoría por cada campo. Nada se borra.
+    `condicion`: lo que el documento debe seguir cumpliendo al momento de escribir (409 si ya no)."""
     validado = fusionar(doc, create, cambios)
     if reglas:
         reglas(validado)
@@ -111,10 +113,12 @@ async def corregir(
         operacion["$unset"] = quitar
     try:
         actualizado = await db[coleccion].find_one_and_update(
-            {"_id": doc["_id"]}, operacion, return_document=ReturnDocument.AFTER
+            {"_id": doc["_id"], **(condicion or {})}, operacion, return_document=ReturnDocument.AFTER
         )
     except DuplicateKeyError:
         raise conflicto(mensaje_duplicado) from None
+    if actualizado is None:
+        raise conflicto("El registro cambió mientras lo corregías: ábrelo de nuevo")
     await registrar_correccion(db, usuario["usuario"], coleccion, doc["_id"], diferencias, ocultar)
     return actualizado
 

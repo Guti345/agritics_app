@@ -22,7 +22,7 @@ with s1:
                     + (f", desde el {ui.fecha_corta(ui.a_fecha(saldo['desde']))}" if saldo["desde"] else ""))
 with s2:
     componentes = [
-        ("Ventas de café", "ventas_cafe", 1), ("Ventas de plátano", "ventas_platano", 1),
+        ("Pagos de la Cooperativa (café)", "pagos_cooperativa", 1), ("Ventas de plátano", "ventas_platano", 1),
         ("Gastos", "gastos", -1), ("Compras de insumos", "compras_insumos", -1),
         ("Nómina causada", "nomina_causada", -1),
     ]

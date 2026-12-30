@@ -109,6 +109,17 @@ table.ag-cal th.fuera, table.ag-cal td.fuera {opacity: .45;}   /* día de la sem
 [data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {flex: 1 0 auto; display: flex; flex-direction: column;}
 [data-testid="stLayoutWrapper"]:has(> .st-key-sidebar_pie) {margin-top: auto; padding-top: 1.5rem;}
 .st-key-sidebar_pie [data-testid="stElementToolbar"] {display: none;}
+.ag-fila {display: grid; gap: .8rem; padding: .45rem .6rem; font-size: 14px; border-bottom: 1px solid #EBE2DD; align-items: center;}
+.ag-fila.titulo {font-weight: 600; opacity: .75;}
+.ag-fila span {overflow-wrap: anywhere;}
+.ag-fila .der {text-align: right; font-variant-numeric: tabular-nums;}
+/* En el celular no caben las columnas sin partir las cifras: cada fila sale como ficha, con el rótulo de cada dato. */
+@media (max-width: 640px) {
+  .ag-fila {display: block;}
+  .ag-fila.titulo {display: none;}
+  .ag-fila span {display: block; text-align: left !important;}
+  .ag-fila span::before {content: attr(data-col) ": "; opacity: .75;}
+}
 .ag-cifra {background: #FFFFFF; border: 1px solid #EBE2DD; border-radius: 8px; padding: .8rem 1rem;}
 .ag-cifra div {font-size: 32px; font-weight: 700; line-height: 1.2;}
 .ag-cifra small {font-size: 14px; opacity: .85;}
@@ -305,6 +316,41 @@ def tabla(df: pd.DataFrame, dinero: Iterable[str] = (), kilos: Iterable[str] = (
     st.dataframe(df, hide_index=True, column_config=config, **kwargs)
 
 
+def tabla_con_acciones(filas: list[dict], formato: dict[str, Callable], acciones: list[tuple[str, str, Callable[[int], object]]],
+                       clave: str) -> None:
+    """Una tabla con botones al final de cada fila: st.dataframe no los tiene, y por eso tampoco se ordena al hacer clic
+    en la columna; se ordena con «Ordenar por». `formato`: cómo se escriben las columnas de cifras o fechas; las que
+    salen de un número van a la derecha. `acciones`: (rótulo, ícono, función que recibe la posición de la fila)."""
+    columnas = list(filas[0])
+    a, b, _ = st.columns([1.4, 1.6, 2])
+    por = a.selectbox("Ordenar por", columnas, key=f"{clave}_orden")
+    mayor = b.segmented_control("Orden", ["Descendente", "Ascendente"], default="Descendente", required=True,
+                                key=f"{clave}_sentido", label_visibility="hidden") == "Descendente"
+    orden = sorted(range(len(filas)), key=lambda i: filas[i][por], reverse=mayor)
+    textos = [{c: formato[c](v) if c in formato else str(v) for c, v in f.items()} for f in filas]
+    cifras = {c for c in columnas if isinstance(filas[0][c], (int, float))}
+    # El ancho de cada columna sale de su texto más largo, con tope: las muy largas pasan a otro renglón. El mínimo es
+    # su palabra más larga (una cifra es una sola palabra), para no partirla; en el celular se reparte lo que haya.
+    minimo = {c: min(16, max(len(p) for t in (c, *(f[c] for f in textos)) for p in ([t] if c in cifras else t.split() or [""])))
+              + 2 for c in columnas}
+    anchos = " ".join(f"minmax(min({minimo[c]}ch, {75 * minimo[c] / sum(minimo.values()):.1f}%), "
+                      f"{min(22, max(len(c), *(len(f[c]) for f in textos))) + 2}fr)" for c in columnas)
+
+    def renglon(valores: Iterable[str], extra: str = "") -> str:
+        celdas = "".join(f"<span data-col='{escape(c)}'{' class=der' if c in cifras else ''}>{escape(v)}</span>"
+                         for c, v in zip(columnas, valores))
+        return f"<div class='ag-fila{extra}' style='grid-template-columns: {anchos}'>{celdas}</div>"
+
+    reparto = [7 - len(acciones), *[1] * len(acciones)]
+    with st.container(key=f"filas_{clave}", gap=None):
+        st.columns(reparto)[0].html(renglon(columnas, " titulo"))
+        for i in orden:
+            datos, *botones = st.columns(reparto, vertical_alignment="center", gap="small")
+            datos.html(renglon(textos[i].values()))
+            for n, (boton, (rotulo, icono, accion)) in enumerate(zip(botones, acciones)):
+                boton.button(rotulo, icon=icono, key=f"{clave}_{n}_{i}", type="tertiary", on_click=accion, args=(i,))
+
+
 # ── encabezado y pantallas ─────────────────────────────────────────────────────
 
 def estilos() -> None:
@@ -385,12 +431,12 @@ def enviar(accion: Callable[[], object], limpiar: Iterable[str] = (),
 FORMATOS_FOTO = ["jpg", "jpeg", "png", "webp", "heic", "heif"]
 
 
-def foto(clave: str, rotulo: str) -> str | None:
+def foto(clave: str, rotulo: str, formatos: list[str] = FORMATOS_FOTO) -> str | None:
     """Foto obligatoria de un registro (recibo, comprobante...). Se sube a la API apenas se
     elige, UNA vez por archivo, y su ruta queda en la sesión: si el registro falla, al
     reintentar no se vuelve a subir. Devuelve la ruta (o None si no hay foto)."""
     n = st.session_state.setdefault(f"{clave}_n", 0)
-    archivo = st.file_uploader(rotulo, type=FORMATOS_FOTO, key=f"{clave}_archivo_{n}")
+    archivo = st.file_uploader(rotulo, type=formatos, key=f"{clave}_archivo_{n}")
     subida = st.session_state.get(f"{clave}_foto")
     if archivo is None:
         st.session_state.pop(f"{clave}_foto", None)

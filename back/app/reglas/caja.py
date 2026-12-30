@@ -1,10 +1,12 @@
 """Saldo de caja (una sola caja: Portugal). Se calcula, nunca se guarda.
 
-saldo = ventas de café + ventas de plátano
+saldo = pagos de la Cooperativa + ventas de plátano
         - gastos - compras de insumos - nómina causada (reglas/nomina.py)
         + movimientos de caja (aporte_capital, prestamo_recibido y ajuste con su signo suman;
           retiro, abono_deuda y pago_intereses restan)
 
+El café entra a la caja cuando la Cooperativa lo paga, por el neto y en la fecha del pago. La venta de café no suma:
+hasta que la pagan está por cobrar (reglas/pagos_cooperativa.py: cuentas_cafe).
 Los movimientos de caja (capital y deuda) entran al flujo de caja pero NUNCA al margen.
 """
 
@@ -12,7 +14,8 @@ from datetime import date
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from back.app.database import COMPRA_INSUMO, GASTO, MOVIMIENTO_CAJA, VENTA_CAFE, VENTA_PLATANO
+from back.app.database import COMPRA_INSUMO, GASTO, MOVIMIENTO_CAJA, PAGOS_COOPERATIVA, VENTA_PLATANO
+from back.app.reglas.anulacion import VIGENTE
 from back.app.reglas.nomina import nomina
 from back.app.schemas import SALEN_DE_CAJA, fmt_pesos, hoy
 from back.app.utils import filtro_fechas
@@ -35,7 +38,7 @@ async def calcular_saldo(db: AsyncIOMotorDatabase, desde: date | None = None, ha
     hasta = hasta or hoy()
     filtro = filtro_fechas(None, desde, hasta)
 
-    n_cafe, cafe, _ = await _sumar(db, VENTA_CAFE, "valor_total", filtro)
+    n_cafe, cafe, _ = await _sumar(db, PAGOS_COOPERATIVA, "valor_neto_pagado", {**filtro, **VIGENTE})
     n_platano, platano, _ = await _sumar(db, VENTA_PLATANO, "valor_total", filtro)
     n_gastos, gastos, gastos_cat = await _sumar(db, GASTO, "valor", filtro, por="categoria")
     n_compras, compras, _ = await _sumar(db, COMPRA_INSUMO, "valor", filtro)
@@ -61,7 +64,7 @@ async def calcular_saldo(db: AsyncIOMotorDatabase, desde: date | None = None, ha
     return {
         "desde": desde,
         "hasta": hasta,
-        "ventas_cafe": {"registros": n_cafe, "valor": cafe},
+        "pagos_cooperativa": {"registros": n_cafe, "valor": cafe},
         "ventas_platano": {"registros": n_platano, "valor": platano},
         "gastos": {"registros": n_gastos, "valor": gastos},
         "gastos_por_categoria": gastos_cat,

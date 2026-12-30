@@ -52,7 +52,7 @@ from .campos import (
     Libre,
     Cultivos,
 )
-from .base import Entrada, Salida, SalidaCaptura, modelo_parcial
+from .base import AnularIn, Entrada, Salida, SalidaAnulable, SalidaCaptura, modelo_parcial
 
 # ── Catálogos ──
 from .lotes import Poligono, LoteCreate, LoteResponse, LoteUpdate
@@ -87,11 +87,38 @@ from .venta_platano import VentaPlatanoCreate, VentaPlatanoResponse, VentaPlatan
 from .venta_cafe import (
     AnalisisCalidad,
     Descuento,
+    Bonificacion,
+    PreciosRecibo,
+    PrecioPorUnidad,
+    AjustePorUnidad,
+    ReferenciasCooperativa,
     VentaCafeCreate,
     DescuentoResponse,
     AnalisisCalidadResponse,
     VentaCafeResponse,
     VentaCafeUpdate,
+)
+from .pago_cooperativa import (
+    PedidoPagado,
+    PagoCooperativaCreate,
+    PedidoPagadoResponse,
+    PagoCooperativaResponse,
+    PagoCooperativaUpdate,
+)
+from .ocr import (
+    TipoRecibo,
+    LeerReciboIn,
+    CampoLeidoResponse,
+    ValidacionResponse,
+    BorradorResponse,
+    PedidoCruce,
+    DescuentoCruce,
+    DocumentoCruce,
+    CruceIn,
+    DocumentoCruceResponse,
+    VentaPorPagar,
+    DeduccionResponse,
+    CruceResponse,
 )
 from .compra_insumo import CompraInsumoCreate, CompraInsumoResponse, CompraInsumoUpdate
 from .gasto import GastoCreate, GastoResponse, GastoUpdate
@@ -167,7 +194,7 @@ __all__ = [
     "foto_obligatoria", "Texto", "Positivo", "NoNegativo", "EnteroPositivo", "EnteroNoNegativo",
     "Porcentaje", "Jornales", "MmLluvia", "Fecha", "FechaHora", "SemanaISO", "OidIn", "OidOut",
     "FechaOut", "FechaHoraOut", "Libre", "Cultivos",
-    "Entrada", "Salida", "SalidaCaptura", "modelo_parcial",
+    "AnularIn", "Entrada", "Salida", "SalidaAnulable", "SalidaCaptura", "modelo_parcial",
     # Catálogos
     "Poligono", "LoteCreate", "LoteResponse", "LoteUpdate",
     "LaborCreate", "LaborResponse", "LaborUpdate",
@@ -185,6 +212,10 @@ __all__ = [
     "AnalisisCalidad", "Descuento", "VentaCafeCreate", "DescuentoResponse",
     "AnalisisCalidadResponse", "VentaCafeResponse",
     "VentaCafeUpdate",
+    "PedidoPagado", "PagoCooperativaCreate", "PedidoPagadoResponse", "PagoCooperativaResponse", "PagoCooperativaUpdate",
+    "TipoRecibo", "LeerReciboIn", "CampoLeidoResponse", "ValidacionResponse", "BorradorResponse", "PedidoCruce",
+    "DescuentoCruce", "DocumentoCruce", "CruceIn", "DocumentoCruceResponse", "VentaPorPagar", "DeduccionResponse",
+    "CruceResponse",
     "CompraInsumoCreate", "CompraInsumoResponse", "CompraInsumoUpdate",
     "GastoCreate", "GastoResponse", "GastoUpdate",
     "MovimientoCajaCreate", "MovimientoCajaResponse", "MovimientoCajaUpdate", "ComponenteSaldo",

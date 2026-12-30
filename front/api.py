@@ -16,6 +16,7 @@ import streamlit as st
 # escucha, y cada llamada se demoraba ~2 s antes de caer a IPv4.
 BASE = os.environ.get("AGRITICS_API", "http://127.0.0.1:8000/api/v1").rstrip("/")
 ESPERA = 20  # segundos
+ESPERA_LECTURA = 180  # solo para leer recibos: unos 10 s por foto en un computador, más en un servidor pequeño
 
 SIN_CONEXION = "No hay conexión con la API de Agritics. Revisa que el servidor esté encendido."
 
@@ -45,9 +46,9 @@ def _cabeceras(usuario: str | None = None) -> dict:
     return {"X-Usuario": usuario} if usuario else {}
 
 
-def _pedir(metodo: str, ruta: str, usuario: str | None = None, **kwargs):
+def _pedir(metodo: str, ruta: str, usuario: str | None = None, espera: int = ESPERA, **kwargs):
     try:
-        r = requests.request(metodo, f"{BASE}{ruta}", headers=_cabeceras(usuario), timeout=ESPERA, **kwargs)
+        r = requests.request(metodo, f"{BASE}{ruta}", headers=_cabeceras(usuario), timeout=espera, **kwargs)
     except requests.RequestException:
         raise ErrorApi(None, SIN_CONEXION) from None
     if r.ok:
@@ -72,6 +73,12 @@ def post(ruta: str, datos: dict | None = None, archivos: dict | None = None):
     if archivos:
         return _pedir("POST", ruta, files=archivos, data=_a_json(datos or {}))
     return _pedir("POST", ruta, json=_a_json(datos or {}))
+
+
+def leer_recibo(foto_ruta: str, tipo_esperado: str) -> dict:
+    """El borrador de un recibo ya subido. No guarda nada."""
+    return _pedir("POST", "/ocr/recibo", json={"foto_ruta": foto_ruta, "tipo_esperado": tipo_esperado},
+                  espera=ESPERA_LECTURA)
 
 
 def patch(ruta: str, datos: dict):

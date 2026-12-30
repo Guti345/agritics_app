@@ -3,9 +3,15 @@
 Uso:    python -m back.init_db [--actualizar-validadores]
 Desde código (datos_mongo.py):   from back.init_db import init_db;  await init_db()
 
+También pone `anulado: false` a las ventas de café y pagos que no tengan el campo (sin él quedarían por fuera
+del índice único) y cambia los índices únicos viejos por los que cuentan solo lo no anulado.
+
+Si un índice único no se puede crear porque hay repetidos, termina con error (código 1).
+
 IDEMPOTENTE: si una colección ya existe, se deja como está (no se recrea, no se
 cambia su validador, no falla). Los índices sí se aseguran en todas: crear un
-índice que ya existe igual no hace nada.
+índice que ya existe igual no hace nada. Uno viejo se borra solo cuando el que lo
+reemplaza ya quedó creado: en ningún momento la base queda sin esa regla.
 
 Los validadores son la SEGUNDA línea de defensa. La primera es la API (schemas +
 back/app/reglas), que falla antes con mensajes en español claros. Si Mongo rechaza
@@ -24,12 +30,14 @@ Convenciones del esquema:
 
 import asyncio
 import sys
+from datetime import datetime
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ASCENDING, DESCENDING
 from pymongo.errors import CollectionInvalid, OperationFailure
 
 from back.app import database as db
+from back.app.reglas.anulacion import rellenar_anulado
 
 # --- Piezas de esquema -------------------------------------------------------
 
@@ -102,6 +110,25 @@ GEOJSON = objeto(
 # con null o con "". (Un índice sparse NO sirve: "" y null sí entran al índice
 # y chocarían entre ellos.)
 SOLO_TEXTO_NO_VACIO = lambda campo: {campo: {"$type": "string", "$gt": ""}}  # noqa: E731
+
+# Recibos de la Cooperativa: no se borran, se anulan (reglas/anulacion.py). `anulado` es obligatorio porque los índices
+# únicos parten de {anulado: false}, y partialFilterExpression no admite $ne: sin el campo, el documento se escaparía.
+ANULACION = {"anulado": BOOL, "motivo_anulacion": TEXTO, "anulado_por": TEXTO, "fecha_anulacion": FECHA}
+SOLO_SI_ANULADO = ("motivo_anulacion", "anulado_por", "fecha_anulacion")
+
+
+def unico_vigente(nombre: str, **ademas) -> dict:
+    """Opciones de un índice único que solo cuenta los no anulados: anular libera el número."""
+    return {"unique": True, "name": nombre, "partialFilterExpression": {"anulado": False, **ademas}}
+
+
+# Los que había antes de poder anular: {colección: {viejo: el que lo reemplaza}}
+INDICES_REEMPLAZADOS = {
+    db.VENTA_CAFE: {"numero_pedido_unico": "numero_pedido_unico_vigente",
+                    "id_comprobante_unico_no_vacio": "id_comprobante_unico_vigente"},
+    db.PAGOS_COOPERATIVA: {"numero_comprobante_unico": "numero_comprobante_unico_vigente",
+                           "pedido_en_un_solo_pago": "pedido_en_un_solo_pago_vigente"},
+}
 
 # --- Esquemas por colección -------------------------------------------------
 # Cada entrada: nombre -> (validador o None, [(llaves, opciones_de_índice), ...])
@@ -291,9 +318,16 @@ COLECCIONES[db.VENTA_PLATANO] = (
     [([("fecha", DESCENDING)], {})],
 )
 
+# Obligatorios en mojado y pergamino; el comprobante de pasilla no los trae.
+_SOLO_CON_FACTOR = ("kg_pergamino_equivalente", "analisis_calidad", "factor_rendimiento", "precio_base")
+# El recibo imprime cada precio de referencia por carga, por arroba y por kg.
+_POR_UNIDAD = lambda valor: objeto({"por_carga": valor, "por_arroba": valor, "por_kg": valor})  # noqa: E731
+
 COLECCIONES[db.VENTA_CAFE] = (
     {
-        # Recibo de la Cooperativa, un solo documento con todo embebido.
+        # Comprobante de compraventa de la Cooperativa, un solo documento con todo embebido.
+        # Lo que se exige depende del producto: el de pasilla no trae factor, calidades,
+        # pergamino equivalente ni precio base (trae puntos y humedad).
         "$jsonSchema": documento(
             {
                 "fecha": FECHA,
@@ -303,9 +337,11 @@ COLECCIONES[db.VENTA_CAFE] = (
                 "kg_brutos": POSITIVO,
                 "destare": NO_NEGATIVO,
                 "kg_netos": POSITIVO,
+                "discrepancia_kg": num(-0.5, maximo=0.5),  # solo si el papel no cuadra exacto
                 "kg_pergamino_equivalente": NO_NEGATIVO,
                 "analisis_calidad": objeto(
-                    {"almendra_sana": PORCENTAJE, "pasilla": PORCENTAJE, "broca": PORCENTAJE},
+                    {"almendra_sana": PORCENTAJE, "pasilla": PORCENTAJE, "broca": PORCENTAJE,
+                     "broca_compensada": PORCENTAJE},
                     ["almendra_sana", "pasilla", "broca"],
                 ),
                 "factor_rendimiento": POSITIVO,
@@ -314,26 +350,97 @@ COLECCIONES[db.VENTA_CAFE] = (
                     {"concepto": TEXTO, "valor": NO_NEGATIVO}, ["concepto", "valor"]
                 )),
                 "valor_total": NO_NEGATIVO,
-                "numero_pedido": TEXTO_LIBRE,
+                "numero_pedido": TEXTO,             # la llave que une la venta con su pago
                 "id_comprobante": TEXTO_LIBRE,
+                "codigo_producto": TEXTO_LIBRE,
+                "caficultor_documento": TEXTO_LIBRE,
+                "caficultor_nombre": TEXTO_LIBRE,
+                "estado_cooperativa": TEXTO_LIBRE,
+                "finca": TEXTO_LIBRE,
+                "vereda": TEXTO_LIBRE,
+                "puntos": NO_NEGATIVO,              # solo pasilla
+                "humedad": PORCENTAJE,              # solo pasilla
+                "bonificaciones": arreglo(objeto(   # con signo: la de calidad suele venir negativa
+                    {"concepto": TEXTO, "valor": num()}, ["concepto", "valor"]
+                )),
+                "precios": objeto({
+                    "por_carga": POSITIVO, "por_arroba": POSITIVO, "por_kg": POSITIVO,
+                    "por_arroba_equivalente": POSITIVO,
+                    "valor_punto_arroba": POSITIVO,  # solo pasilla
+                }),
+                "referencias_cooperativa": objeto({
+                    "programa": TEXTO_LIBRE, "futuro": TEXTO_LIBRE, "futurito": TEXTO_LIBRE,
+                    "consignacion": TEXTO_LIBRE, "anticipo_cafe": TEXTO_LIBRE,
+                    "precio_base_factor_94": _POR_UNIDAD(POSITIVO),
+                    "descuento_secado": _POR_UNIDAD(num()),            # con el signo del recibo
+                    "bonificacion_cafe_especial": _POR_UNIDAD(num()),
+                }),
                 "foto_ruta": TEXTO,
+                **ANULACION,
                 **AUDIT_CAPTURA,
             },
-            opcionales=("id_comprobante",),
+            opcionales=(
+                "id_comprobante", "codigo_producto", "caficultor_documento", "caficultor_nombre",
+                "estado_cooperativa", "finca", "vereda", "puntos", "humedad", "bonificaciones",
+                "precios", "referencias_cooperativa", "discrepancia_kg",
+                *_SOLO_CON_FACTOR, *SOLO_SI_ANULADO,
+            ),
+            anyOf=[
+                {"properties": {"tipo_producto": enum("pasilla")}},
+                {"properties": {"tipo_producto": enum("mojado", "pergamino")}, "required": list(_SOLO_CON_FACTOR)},
+            ],
         ),
-        # Aritmética del recibo: kg_netos = kg_brutos - destare (tolerancia de redondeo).
+        # Aritmética del recibo: kg_netos = kg_brutos - destare, con 0,5 kg de tolerancia: es el
+        # redondeo de la báscula, que viene impreso. El $round evita que la coma flotante mueva el límite.
         "$expr": {"$lte": [
-            {"$abs": {"$subtract": ["$kg_netos", {"$subtract": ["$kg_brutos", "$destare"]}]}},
-            0.01,
+            {"$round": [{"$abs": {"$subtract": ["$kg_netos", {"$subtract": ["$kg_brutos", "$destare"]}]}}, 2]},
+            0.5,
         ]},
     },
     [
+        ([("numero_pedido", ASCENDING)], unico_vigente("numero_pedido_unico_vigente")),
         (
             [("id_comprobante", ASCENDING)],
-            {"unique": True, "name": "id_comprobante_unico_no_vacio",
-             "partialFilterExpression": SOLO_TEXTO_NO_VACIO("id_comprobante")},
+            unico_vigente("id_comprobante_unico_vigente", **SOLO_TEXTO_NO_VACIO("id_comprobante")),
         ),
         ([("fecha", DESCENDING)], {}),
+    ],
+)
+
+# Comprobante de pago de la Cooperativa: liquida uno o varios pedidos y paga el neto. El
+# neto, en la fecha del pago, es lo que entra a caja. La aritmética la exige el DTO.
+COLECCIONES[db.PAGOS_COOPERATIVA] = (
+    {
+        "$jsonSchema": documento(
+            {
+                "fecha": FECHA,
+                "numero_comprobante": TEXTO,
+                "consecutivo": TEXTO_LIBRE,
+                "caficultor_documento": TEXTO_LIBRE,
+                "caficultor_nombre": TEXTO_LIBRE,
+                "forma_pago": TEXTO_LIBRE,
+                "pedidos": arreglo(objeto(
+                    {"numero_pedido": TEXTO, "valor": POSITIVO}, ["numero_pedido", "valor"]
+                ), min_items=1),
+                "descuentos": arreglo(objeto(       # valor positivo: se resta
+                    {"concepto": TEXTO, "valor": NO_NEGATIVO}, ["concepto", "valor"]
+                )),
+                "valor_bruto": POSITIVO,
+                "total_descuentos": NO_NEGATIVO,
+                "valor_neto_pagado": NO_NEGATIVO,
+                "foto_ruta": TEXTO,
+                **ANULACION,
+                **AUDIT_CAPTURA,
+            },
+            opcionales=("consecutivo", "caficultor_documento", "caficultor_nombre", "forma_pago", *SOLO_SI_ANULADO),
+        ),
+        # El índice único frena el mismo pedido en DOS pagos, no repetido dentro de uno.
+        "$expr": {"$eq": [{"$size": "$pedidos"}, {"$size": {"$setUnion": ["$pedidos.numero_pedido", []]}}]},
+    },
+    [
+        ([("numero_comprobante", ASCENDING)], unico_vigente("numero_comprobante_unico_vigente")),
+        ([("fecha", DESCENDING)], {}),
+        ([("pedidos.numero_pedido", ASCENDING)], unico_vigente("pedido_en_un_solo_pago_vigente")),
     ],
 )
 
@@ -397,6 +504,25 @@ COLECCIONES[db.LLUVIA] = (
     [([("fecha_hora", ASCENDING)], {"unique": True})],
 )
 
+# ---------- Lecturas de OCR ----------
+# Lo que leyó la máquina en cada recibo confirmado; lo que quedó guardado está en `documento_id`.
+COLECCIONES[db.OCR_LECTURAS] = (
+    {"$jsonSchema": documento({
+        "tipo_documento": enum("compraventa_mojado", "compraventa_pasilla", "pago"),
+        "foto_ruta": TEXTO,
+        "foto_normalizada_ruta": TEXTO,
+        "texto_crudo": objeto({}),              # campo -> {valor, confianza, corregido_por_aritmetica}
+        "validaciones": arreglo(objeto(
+            {"regla": TEXTO, "resultado": enum("cuadra", "con_diferencia", "sospechoso", "no_cuadra", "sin_datos"), "detalle": TEXTO_LIBRE},
+            ["regla", "resultado", "detalle"],
+        )),
+        "coleccion": enum(db.VENTA_CAFE, db.PAGOS_COOPERATIVA),
+        "documento_id": OID,
+        **AUDIT_CAPTURA,
+    })},
+    [([("coleccion", ASCENDING), ("documento_id", ASCENDING)], {})],
+)
+
 # ---------- Cortes de nómina ----------
 # La semana ISO (lunes-domingo) es solo el contenedor: dentro puede haber varios cortes
 # ("hasta aquí se paga"); lo que se cierra son PERIODOS [desde, hasta], apilados.
@@ -431,6 +557,54 @@ assert set(COLECCIONES) == set(db.COLECCIONES), "init_db y db.COLECCIONES no coi
 
 # --- Ejecución ---------------------------------------------------------------
 
+SIN_INDICE_UNICO = "SIN ÍNDICE ÚNICO"
+
+
+async def _avisar_repetidos(coleccion, llaves: list, opciones: dict, error: OperationFailure) -> None:
+    """Dice cuáles registros están repetidos y cómo corregirlos. Se lee en el registro de arranque de Render,
+    cuando la app todavía no abre: por eso trae los comandos para corregirlo directo en la base."""
+    campos = [c for c, _ in llaves]
+    nombre, que = coleccion.name, " + ".join(campos)
+    raya = "=" * 78
+    lineas = ["", raya, "ERROR: LA APP NO ARRANCÓ PORQUE HAY REGISTROS REPETIDOS EN LA BASE",
+              f"Colección '{nombre}', campo '{que}': no puede repetirse ni ir vacío.", "", "CUÁLES SON:"]
+    grupos = await coleccion.aggregate([
+        {"$match": opciones.get("partialFilterExpression", {})},
+        *({"$unwind": "$" + c.split(".")[0]} for c in campos if "." in c),
+        {"$group": {"_id": ["$" + c for c in campos], "n": {"$sum": 1}, "docs": {"$push": {
+            "_id": "$_id", "fecha": "$fecha", "valor": {"$ifNull": ["$valor_total", "$valor_neto_pagado"]},
+            "por": "$registrado_por"}}}},
+        {"$match": {"n": {"$gt": 1}}},
+        {"$sort": {"n": -1}},
+        {"$limit": 20},
+    ]).to_list(None)
+    for g in grupos:
+        valor = " + ".join(str(v) if v not in (None, "") else "(vacío)" for v in g["_id"])
+        lineas.append(f"  {valor} está en {g['n']} registros:")
+        for d in g["docs"][:10]:
+            datos = [f"fecha {d['fecha']:%d/%m/%Y}" if isinstance(d.get("fecha"), datetime) else "",
+                     f"valor {d['valor']:,.0f}".replace(",", ".") if isinstance(d.get("valor"), (int, float)) else "",
+                     f"registró {d['por']}" if d.get("por") else ""]
+            lineas.append(f"    - id {d['_id']}  " + " · ".join(x for x in datos if x))
+        if g["n"] > 10:
+            lineas.append(f"    - y {g['n'] - 10} más")
+    if not grupos:
+        lineas.append(f"  {error}")
+    ejemplo = grupos[0]["docs"][-1]["_id"] if grupos else "ID"
+    lineas += ["", "CÓMO RESOLVERLO:",
+               "  1. Compara cada registro con el recibo de papel y decide cuál está mal.",
+               f"  2. Abre la base '{coleccion.database.name}' en MongoDB Compass o Atlas y corrige el que está mal"
+               + (" (mongosh):" if len(campos) == 1 and "." not in campos[0] else ".")]
+    if len(campos) == 1 and "." not in campos[0]:
+        lineas += ["     Si es otro recibo con el número mal escrito, ponle el suyo:",
+                   f"       db.{nombre}.updateOne({{_id: ObjectId(\"{ejemplo}\")}}, {{$set: {{{campos[0]}: \"NÚMERO CORRECTO\"}}}})",
+                   "     Si es el mismo recibo registrado dos veces, borra el que sobra (guarda antes una copia):",
+                   f"       db.{nombre}.deleteOne({{_id: ObjectId(\"{ejemplo}\")}})"]
+    lineas += ["  3. Vuelve a arrancar: en Render, Manual Deploy > Deploy latest commit; en tu equipo,",
+               "     python -m back.init_db --actualizar-validadores", "Tus registros no se tocaron.", raya, ""]
+    print("\n".join(lineas), file=sys.stderr, flush=True)
+
+
 async def init_db(base: AsyncIOMotorDatabase | None = None, actualizar_validadores: bool = False) -> dict[str, str]:
     """Crea lo que falte. Devuelve {colección: "creada" | "ya existía" | "validador actualizado"}.
 
@@ -455,12 +629,35 @@ async def init_db(base: AsyncIOMotorDatabase | None = None, actualizar_validador
             except CollectionInvalid:  # la creó otro proceso entre medio
                 resultado[nombre] = "ya existía"
 
+    # Antes de crear los índices parciales: un documento sin el campo no entraría en ellos.
+    rellenados, choques = await rellenar_anulado(base)
+    for nombre, cuantos in rellenados.items():
+        if cuantos:
+            print(f"  {nombre}: se puso anulado: false en {cuantos} registro(s) que no tenían el campo")
+
+    for nombre, (_, indices) in COLECCIONES.items():
         for llaves, opciones_indice in indices:
             try:
                 await base[nombre].create_index(llaves, **opciones_indice)
             except OperationFailure as e:
+                if e.code == 11000:  # hay repetidos: sin este índice la base los sigue dejando entrar
+                    await _avisar_repetidos(base[nombre], llaves, opciones_indice, e)
+                    resultado[nombre] = SIN_INDICE_UNICO
+                    continue
                 # Existe un índice con el mismo nombre/llaves pero otras opciones: se deja.
                 print(f"  aviso: índice {llaves} de '{nombre}' no se cambió ({e.code}: {e.details.get('errmsg') if e.details else e})")
+
+    for nombre, cambios in INDICES_REEMPLAZADOS.items():
+        hay = await base[nombre].index_information()
+        for viejo, nuevo in cambios.items():
+            if viejo in hay and nuevo in hay:
+                await base[nombre].drop_index(viejo)
+                print(f"  {nombre}: índice {viejo} reemplazado por {nuevo}")
+    if choques:     # solo si alguien metió, por fuera de la app, un registro sin el campo y con un número repetido
+        print("ERROR: estos registros no tienen el campo `anulado` y su número ya está en otro: " + ", ".join(choques),
+              file=sys.stderr, flush=True)
+        for c in {x.split()[0] for x in choques}:
+            resultado[c] = SIN_INDICE_UNICO
 
     return resultado
 
@@ -473,12 +670,15 @@ async def _main() -> None:
         info = await (await base.list_collections(filter={"name": nombre})).to_list(1)
         con_validador = "con validador" if info and info[0].get("options", {}).get("validator") else "sin validador"
         n_indices = len(await base[nombre].index_information()) - 1  # sin contar _id
-        print(f"  {nombre:<16} {estado:<21} {con_validador:<14} {n_indices} índice(s)")
+        print(f"  {nombre:<17} {estado:<21} {con_validador:<14} {n_indices} índice(s)")
     creadas = sum(1 for e in resultado.values() if e == "creada")
     actualizadas = sum(1 for e in resultado.values() if e == "validador actualizado")
     print(f"{creadas} creada(s), {len(resultado) - creadas} ya existía(n)"
           + (f" ({actualizadas} con validador actualizado)" if actualizadas else "") + f". Total: {len(resultado)}.")
     db.close_client()
+    sin_indice = [n for n, e in resultado.items() if e == SIN_INDICE_UNICO]
+    if sin_indice:  # código de salida 1: deploy/start.sh se detiene aquí
+        raise SystemExit(f"ERROR: falta el índice único de {', '.join(sin_indice)}. No se sigue: ver arriba los repetidos.")
 
 
 if __name__ == "__main__":

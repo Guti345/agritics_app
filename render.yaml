@@ -1,0 +1,18 @@
+# Blueprint de Render: un servicio web Docker con la API y Streamlit juntos.
+# En Render: New > Blueprint > elegir este repo. MONGO_URI se pide al crear (no va en git).
+services:
+  - type: web
+    name: agritics
+    runtime: docker
+    region: virginia            # cerca de Colombia; crea el cluster de Atlas en us-east-1
+    plan: starter               # el disco de fotos exige plan pago; en "free" quita el bloque disk
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: MONGO_URI
+        sync: false             # se escribe a mano en el panel de Render
+      - key: MONGO_DB
+        value: agritics
+    disk:
+      name: fotos
+      mountPath: /app/fotos
+      sizeGB: 1

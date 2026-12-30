@@ -30,7 +30,7 @@ async def saldo(
     db: AsyncIOMotorDatabase = Depends(get_db),
     _: dict = Depends(FINANZAS_LECTURA),
 ):
-    """ventas (café + plátano) - gastos - compras - nómina causada + movimientos de caja.
+    """pagos de la Cooperativa + ventas de plátano - gastos - compras - nómina causada + movimientos de caja.
     Sin fechas: desde el primer registro hasta hoy."""
     return CajaSaldoResponse.model_validate(await calcular_saldo(db, desde, hasta))
 

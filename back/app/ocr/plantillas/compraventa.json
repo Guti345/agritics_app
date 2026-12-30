@@ -1,0 +1,70 @@
+{
+  "documento": "Comprobante de compraventa",
+  "impresion": "laser",
+  "titulo": "COMPROBANTE DE COMPRAVENTA",
+  "cuerpos": {
+    "compraventa_mojado": {
+      "tipo_producto": "mojado", "codigos": ["11028931"],
+      "bloques": ["FACTOR DE RENDIMIENTO", "ALMENDRA SANA", "Kg PERGAMINO EQUIVALENTE"]
+    },
+    "compraventa_pasilla": {
+      "tipo_producto": "pasilla", "codigos": ["11028940"],
+      "bloques": ["PUNTOS", "HUMEDAD", "VALOR PUNTO ARROBA"]
+    }
+  },
+  "codigo": {"campo": "codigo_producto", "tipo": "numero", "ancla": "TIPO DE PRODUCTO", "lugar": "derecha", "cual": "ultimo", "separacion": 0.33, "digitos": [8, 8]},
+  "no_se_leen": {
+    "caficultor_nombre": "El nombre no se lee: sale del último recibo con el mismo documento",
+    "finca": "Se escribe a mano",
+    "vereda": "Se escribe a mano"
+  },
+  "campos": [
+    {"campo": "fecha", "tipo": "fecha", "ancla": "FECHA", "lugar": "derecha"},
+    {"campo": "almacen", "tipo": "texto", "ancla": "ALMACEN", "lugar": "derecha"},
+    {"campo": "caficultor_documento", "tipo": "numero", "ancla": "CAFICULTOR", "lugar": "derecha", "separacion": 0.33, "digitos": [6, 10]},
+    {"campo": "estado_cooperativa", "tipo": "texto", "ancla": "ESTADO", "lugar": "derecha"},
+    {"campo": "numero_pedido", "tipo": "numero", "ancla": "PEDIDO", "lugar": "derecha", "digitos": [10, 10]},
+    {"campo": "id_comprobante", "tipo": "numero", "ancla": "ID", "lugar": "derecha", "digitos": [10, 10]},
+    {"campo": "referencias_cooperativa.programa", "tipo": "texto", "ancla": "PROGRAMA", "lugar": "derecha", "opcional": true},
+    {"campo": "sacos", "tipo": "entero", "ancla": "SACOS", "lugar": "derecha", "reglas": ["destare_sacos"]},
+    {"campo": "kg_brutos", "tipo": "decimal", "ancla": "Kg BRUTOS", "lugar": "derecha", "reglas": ["kilos_netos"]},
+    {"campo": "destare", "tipo": "decimal", "ancla": "DESTARE", "lugar": "derecha", "reglas": ["kilos_netos", "destare_sacos"]},
+    {"campo": "kg_netos", "tipo": "decimal", "ancla": "Kg NETOS", "lugar": "derecha", "reglas": ["kilos_netos", "valor_total"]},
+    {"campo": "valor_total", "tipo": "dinero", "ancla": "VALOR TOTAL COMPRA", "lugar": "derecha", "reglas": ["valor_total"]},
+
+    {"solo": "compraventa_mojado", "campo": "kg_pergamino_equivalente", "tipo": "decimal", "ancla": "Kg PERGAMINO EQUIVALENTE", "lugar": "derecha", "reglas": ["valor_equivalente"]},
+    {"solo": "compraventa_mojado", "campo": "analisis_calidad.almendra_sana", "tipo": "porcentaje", "ancla": "ALMENDRA SANA", "lugar": "derecha"},
+    {"solo": "compraventa_mojado", "campo": "analisis_calidad.pasilla", "tipo": "porcentaje", "ancla": "PASILLA", "lugar": "derecha"},
+    {"solo": "compraventa_mojado", "campo": "analisis_calidad.broca", "tipo": "porcentaje", "ancla": "BROCA", "lugar": "derecha"},
+    {"solo": "compraventa_mojado", "campo": "analisis_calidad.broca_compensada", "tipo": "porcentaje", "ancla": "BROCA COMPENSADA", "lugar": "derecha", "opcional": true},
+    {"solo": "compraventa_mojado", "campo": "factor_rendimiento", "tipo": "decimal", "ancla": "FACTOR DE RENDIMIENTO", "lugar": "derecha", "reglas": ["bonificacion_calidad"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.precio_base_factor_94.por_carga", "tipo": "dinero", "ancla": "PRECIO BASE FACTOR 94,0", "lugar": "columna", "columna": "CARGA", "reglas": ["base_carga"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.precio_base_factor_94.por_arroba", "tipo": "dinero", "ancla": "PRECIO BASE FACTOR 94,0", "lugar": "columna", "columna": "ARROBA", "reglas": ["base_carga", "base_arroba"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.precio_base_factor_94.por_kg", "tipo": "dinero", "ancla": "PRECIO BASE FACTOR 94,0", "lugar": "columna", "columna": "Kg", "reglas": ["base_arroba"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.descuento_secado.por_carga", "tipo": "dinero", "ancla": "DESCUENTO SECADO", "lugar": "columna", "columna": "CARGA", "reglas": ["secado_carga"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.descuento_secado.por_arroba", "tipo": "dinero", "ancla": "DESCUENTO SECADO", "lugar": "columna", "columna": "ARROBA", "reglas": ["secado_carga", "secado_arroba"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.descuento_secado.por_kg", "tipo": "dinero", "ancla": "DESCUENTO SECADO", "lugar": "columna", "columna": "Kg", "reglas": ["secado_arroba"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.bonificacion_cafe_especial.por_carga", "tipo": "dinero", "ancla": "BONIFICACION CAFÉ ESPECIAL", "lugar": "columna", "columna": "CARGA"},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.bonificacion_cafe_especial.por_arroba", "tipo": "dinero", "ancla": "BONIFICACION CAFÉ ESPECIAL", "lugar": "columna", "columna": "ARROBA"},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.bonificacion_cafe_especial.por_kg", "tipo": "dinero", "ancla": "BONIFICACION CAFÉ ESPECIAL", "lugar": "columna", "columna": "Kg"},
+    {"solo": "compraventa_mojado", "campo": "bonificaciones.cafe_especial", "concepto": "Café especial (por arroba)", "tipo": "dinero", "ancla": "Café Especial", "lugar": "izquierda"},
+    {"solo": "compraventa_mojado", "campo": "bonificaciones.calidad", "concepto": "Calidad (por arroba)", "tipo": "dinero", "ancla": "Calidad", "lugar": "izquierda", "reglas": ["bonificacion_calidad"]},
+    {"solo": "compraventa_mojado", "campo": "precios.por_arroba_equivalente", "tipo": "dinero", "ancla": "EQUIVALENTE EN C.P.S", "lugar": "debajo", "reglas": ["valor_equivalente"]},
+    {"solo": "compraventa_mojado", "campo": "precios.por_carga", "tipo": "dinero", "ancla": "PR CARGA CP.HUMEDO", "lugar": "derecha", "reglas": ["precio_carga"]},
+    {"solo": "compraventa_mojado", "campo": "precios.por_arroba", "tipo": "dinero", "ancla": "PR @ CP.HUMEDO", "lugar": "derecha", "reglas": ["precio_arroba"]},
+    {"solo": "compraventa_mojado", "campo": "precios.por_kg", "tipo": "dinero", "ancla": "PR KG CP.HUMEDO", "lugar": "derecha", "reglas": ["valor_total", "precio_arroba", "precio_carga"]},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.futuro", "tipo": "texto", "ancla": "FUTURO", "lugar": "debajo", "opcional": true},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.futurito", "tipo": "texto", "ancla": "FUTURITO", "lugar": "debajo", "opcional": true},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.consignacion", "tipo": "texto", "ancla": "CONSIGNACION", "lugar": "debajo", "opcional": true},
+    {"solo": "compraventa_mojado", "campo": "referencias_cooperativa.anticipo_cafe", "tipo": "texto", "ancla": "ANTICIPO SOPORTADO CON CAFÉ", "lugar": "debajo", "opcional": true},
+
+    {"solo": "compraventa_pasilla", "campo": "puntos", "tipo": "decimal", "ancla": "PUNTOS", "lugar": "derecha", "reglas": ["precio_puntos"]},
+    {"solo": "compraventa_pasilla", "campo": "humedad", "tipo": "porcentaje", "ancla": "HUMEDAD", "lugar": "derecha"},
+    {"solo": "compraventa_pasilla", "campo": "precios.valor_punto_arroba", "tipo": "dinero", "ancla": "VALOR PUNTO ARROBA", "lugar": "debajo", "reglas": ["precio_puntos"]},
+    {"solo": "compraventa_pasilla", "campo": "precios.por_arroba_equivalente", "tipo": "dinero", "ancla": "PRECIO FINAL PAGADO ARROBA", "lugar": "debajo", "reglas": ["precio_final"]},
+    {"solo": "compraventa_pasilla", "campo": "precios.por_kg", "tipo": "dinero", "ancla": "PRECIO DE COMPRA KG", "lugar": "derecha", "reglas": ["valor_total", "precio_arroba"]},
+    {"solo": "compraventa_pasilla", "campo": "precios.por_arroba", "tipo": "dinero", "ancla": "PRECIO COMPRA ARROBA", "lugar": "derecha", "reglas": ["precio_arroba", "precio_puntos", "precio_final"]}
+  ],
+  "no_son_etiquetas": ["COMPROBANTE DE COMPRAVENTA", "COOPERATIVA DE CAFICULTORES DE MANIZALES", "NUMERO DE PEDIDO AL QUE SE ABONA LA COMPRA", "BONIFICACIONES RECIBIDAS", "DIRECCION", "FINCA", "VEREDA", "CANTIDADES", "CALIDAD"],
+  "encabezado_columnas": "PRECIO REFERENCIA"
+}

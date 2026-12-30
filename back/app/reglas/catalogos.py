@@ -28,11 +28,11 @@ def regla_unidad(unidad: UnidadCreate) -> None:
 
 
 async def exigir_nombre_libre(
-    coleccion: AsyncIOMotorCollection, campo: str, valor: str, mensaje: str, excluir_id=None
+    coleccion: AsyncIOMotorCollection, campo: str, valor: str, mensaje: str, excluir_id=None, entre: dict | None = None
 ) -> None:
     """409 si ya existe otro documento con ese valor (sin distinguir mayúsculas):
-    "Urea" y "urea" se toman como el mismo insumo."""
-    filtro = {campo: {"$regex": f"^{re.escape(valor)}$", "$options": "i"}}
+    "Urea" y "urea" se toman como el mismo insumo. `entre`: filtro de cuáles cuentan."""
+    filtro = {campo: {"$regex": f"^{re.escape(valor)}$", "$options": "i"}, **(entre or {})}
     if excluir_id is not None:
         filtro["_id"] = {"$ne": excluir_id}
     if await coleccion.find_one(filtro, {"_id": 1}):

@@ -1,12 +1,16 @@
 """Administrador: libro de la finca. Ventas de café y plátano, compras de insumos y gastos,
-cada uno con su formulario corto y sus últimos 20 registros (más recientes primero) con el total."""
+cada uno con su formulario corto y sus últimos 20 registros (más recientes primero) con el total.
+Los recibos de la Cooperativa también se pueden llenar desde sus fotos (front/recibos.py)."""
 
 from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
 
+import anular
 import api
+import corregir
+import recibos
 import ui
 
 PRODUCTOS = {"pergamino": "Pergamino", "mojado": "Mojado", "pasilla": "Pasilla"}
@@ -15,6 +19,7 @@ CATEGORIAS = {"insumos": "Insumos", "servicios": "Servicios", "transporte": "Tra
 
 
 ULTIMOS = 20
+TOLERANCIA_KG = 0.5     # la misma de la API: hasta aquí el recibo puede no cuadrar
 
 
 def recientes(ruta: str) -> list[dict]:
@@ -27,6 +32,15 @@ def total_recientes(filas: list[dict], campo: str) -> None:
                f"{'registros' if len(filas) > 1 else 'registro'}: {ui.pesos(sum(f[campo] for f in filas))}")
 
 
+def kilos_exactos(v: float) -> str:
+    """Con los decimales que tenga y no más: 144 kg, 143,5 kg, 0,125 kg."""
+    return ui.kg(v, next(d for d in range(4) if d == 3 or round(v, d) == round(v, 3)))
+
+
+def exacto(v: float) -> str:
+    return kilos_exactos(v).removesuffix(" kg")
+
+
 def faltante(*pares) -> str | None:
     """Primer mensaje cuyo campo falta (para no mandar a la API campos vacíos)."""
     return next((m for falta, m in pares if falta), None)
@@ -34,8 +48,9 @@ def faltante(*pares) -> str | None:
 
 st.title("Ventas, compras y gastos")
 
-cafe_tab, platano_tab, compra_tab, gasto_tab = st.tabs(
-    [":material/coffee: Venta de café", ":material/nutrition: Venta de plátano",
+cafe_tab, recibos_tab, platano_tab, compra_tab, gasto_tab = st.tabs(
+    [":material/coffee: Venta de café", ":material/document_scanner: Recibos de la cooperativa",
+     ":material/nutrition: Venta de plátano",
      ":material/inventory_2: Compra de insumos", ":material/receipt_long: Gastos"], key="libro_tab")
 
 # ═══ VENTA DE CAFÉ (recibo de la Cooperativa) ══════════════════════════════════
@@ -50,18 +65,42 @@ with cafe_tab:
     sacos = a.number_input("Sacos", min_value=0, step=1, value=None, key="vc_sacos")
     brutos = b.number_input("Kg brutos", min_value=0.0, step=0.1, value=None, key="vc_brutos")
     destare = c.number_input("Destare (kg)", min_value=0.0, step=0.1, value=None, placeholder="0", key="vc_destare")
-    netos = round((brutos or 0) - (destare or 0), 2)
-    d.metric("Kg netos (brutos − destare)", ui.kg(netos, 2) if brutos else "—")
-    a, b, c, d = st.columns(4)
-    pergamino = a.number_input("Kg pergamino equivalente", min_value=0.0, step=0.1, value=None, key="vc_pergamino")
-    sana = b.number_input("Almendra sana (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_sana")
-    pasilla = c.number_input("Pasilla (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_pasilla")
-    broca = d.number_input("Broca (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_broca")
-    a, b, c = st.columns(3)
-    factor = a.number_input("Factor de rendimiento", min_value=0.0, step=0.1, value=None, key="vc_factor",
-                            help="Kg de pergamino seco por saco de 70 kg de café. NO es porcentaje: "
-                                 "en los recibos suele estar entre 88 y ~110.")
-    precio = b.number_input("Precio base ($)", min_value=0, step=1000, value=None, key="vc_precio")
+    netos = d.number_input("Kg netos (del recibo)", min_value=0.0, step=0.1, value=None, key="vc_netos")
+    if brutos and netos:                   # manda el papel: la diferencia se avisa y queda guardada
+        diferencia = round(netos - (brutos - (destare or 0)), 3)
+        cuenta = (f"{exacto(brutos)} − {exacto(destare or 0)} = {kilos_exactos(brutos - (destare or 0))}, el recibo dice "
+                  f"{kilos_exactos(netos)}")
+        medida = f"iferencia {kilos_exactos(abs(diferencia))}"
+        if abs(diferencia) > TOLERANCIA_KG:
+            st.error(f"**No cuadra:** {cuenta}. D{medida}, tolerancia {ui.kg(TOLERANCIA_KG)}. No se puede guardar: "
+                     "revisa los tres datos.", icon=":material/error:")
+        elif diferencia:
+            st.warning(f"**Cuadra, pero no exacto:** d{medida}, dentro de la tolerancia de {ui.kg(TOLERANCIA_KG)} ({cuenta}). "
+                       "Se puede guardar y la diferencia queda registrada.", icon=":material/warning:")
+        else:
+            st.caption(f":material/check: Cuadra: diferencia 0 kg ({cuenta}).")
+    if sacos and brutos and not destare:   # se avisa, no se bloquea
+        st.warning(f"Destare de 0 kg con {sacos} {'sacos' if sacos > 1 else 'saco'}: el destare es el peso de los "
+                   "sacos, no debería ser 0. Revisa el recibo antes de guardar.", icon=":material/warning:")
+    es_pasilla = producto == "pasilla"     # su comprobante trae puntos y humedad, no factor ni calidades
+    if es_pasilla:
+        a, b, c, d = st.columns(4)
+        puntos = a.number_input("Puntos", min_value=0.0, step=1.0, value=None, key="vc_puntos")
+        humedad = b.number_input("Humedad (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_humedad")
+        precio_kg_cafe = c.number_input("Precio por kg ($)", min_value=0.0, step=100.0, value=None, key="vc_por_kg")
+        precio_arroba = d.number_input("Precio por arroba ($)", min_value=0.0, step=1000.0, value=None, key="vc_por_arroba")
+        c = st.columns(3)[0]
+    else:
+        a, b, c, d = st.columns(4)
+        pergamino = a.number_input("Kg pergamino equivalente", min_value=0.0, step=0.1, value=None, key="vc_pergamino")
+        sana = b.number_input("Almendra sana (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_sana")
+        pasilla = c.number_input("Pasilla (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_pasilla")
+        broca = d.number_input("Broca (%)", min_value=0.0, max_value=100.0, step=0.1, value=None, key="vc_broca")
+        a, b, c = st.columns(3)
+        factor = a.number_input("Factor de rendimiento", min_value=0.0, step=0.1, value=None, key="vc_factor",
+                                help="Kg de pergamino seco por saco de 70 kg de café. NO es porcentaje: "
+                                     "en los recibos suele estar entre 88 y ~110.")
+        precio = b.number_input("Precio base ($)", min_value=0, step=1000, value=None, key="vc_precio")
     valor_total = c.number_input("Valor total del recibo ($)", min_value=0, step=1000, value=None, key="vc_total")
     st.markdown("**Descuentos del recibo** (agrega una fila por concepto)")
     descuentos = st.data_editor(pd.DataFrame({"Concepto": pd.Series(dtype="str"), "Valor": pd.Series(dtype="float")}),
@@ -74,51 +113,72 @@ with cafe_tab:
                   and pd.notna(f["Valor"])]
     if lista_desc:
         st.caption(f"Descuentos: {ui.pesos(sum(x['valor'] for x in lista_desc))}")
-    a, b = st.columns(2)
-    pedido = a.text_input("Número de pedido (opcional)", key="vc_pedido")
+    a, b, c = st.columns(3)
+    pedido = a.text_input("Número de pedido", key="vc_pedido",
+                          help="Une esta venta con el comprobante de pago de la Cooperativa.")
     comprobante = b.text_input("Id del comprobante (opcional)", key="vc_comprobante")
+    documento = c.text_input("Documento del caficultor (opcional)", key="vc_documento",
+                             help="Con él, la app encuentra esta venta sola cuando llegue el comprobante de pago. "
+                                  "Sin él, el pedido se escoge a mano.")
     ruta = ui.foto("vc", "Foto del recibo de la Cooperativa")
 
     if st.button("Registrar venta de café", type="primary", icon=":material/save:", disabled=ruta is None,
                  help=None if ruta else "Adjunta la foto del recibo para poder guardar"):
         falta = faltante((not almacen.strip(), "Escribe el almacén del recibo"), (sacos is None, "Escribe los sacos"),
                          (not brutos, "Escribe los kilos brutos"),
-                         (pergamino is None, "Escribe los kilos de pergamino equivalente"),
-                         (None in (sana, pasilla, broca), "Completa el análisis de calidad: almendra sana, pasilla y broca"),
-                         (factor is None, "Escribe el factor de rendimiento"), (not precio, "Escribe el precio base"),
-                         (valor_total is None, "Escribe el valor total del recibo"))
+                         (not netos, "Escribe los kilos netos que dice el recibo"),
+                         *(() if es_pasilla else (
+                             (pergamino is None, "Escribe los kilos de pergamino equivalente"),
+                             (None in (sana, pasilla, broca), "Completa el análisis de calidad: almendra sana, pasilla y broca"),
+                             (factor is None, "Escribe el factor de rendimiento"), (not precio, "Escribe el precio base"))),
+                         (valor_total is None, "Escribe el valor total del recibo"),
+                         (not pedido.strip(), "Escribe el número de pedido del recibo"),
+                         (documento.strip() and not documento.strip().isdigit(),     # así lo lee la app en el pago
+                          "Escribe el documento del caficultor solo con números, sin puntos ni espacios"))
         if falta:
             st.error(falta, icon=":material/error:")
         else:
             datos = {"fecha": fecha, "almacen": almacen, "tipo_producto": producto, "sacos": sacos,
                      "kg_brutos": brutos, "destare": destare or 0, "kg_netos": netos,
-                     "kg_pergamino_equivalente": pergamino,
-                     "analisis_calidad": {"almendra_sana": sana, "pasilla": pasilla, "broca": broca},
-                     "factor_rendimiento": factor, "precio_base": precio, "descuentos": lista_desc,
+                     "descuentos": lista_desc,
                      "valor_total": valor_total, "numero_pedido": pedido.strip(),
-                     "id_comprobante": comprobante.strip() or None, "foto_ruta": ruta}
+                     "id_comprobante": comprobante.strip() or None,
+                     "caficultor_documento": documento.strip() or None, "foto_ruta": ruta}
+            if es_pasilla:
+                precios = {"por_kg": precio_kg_cafe or None, "por_arroba": precio_arroba or None}
+                datos |= {"puntos": puntos, "humedad": humedad,
+                          "precios": precios if any(precios.values()) else None}
+            else:
+                datos |= {"kg_pergamino_equivalente": pergamino,
+                          "analisis_calidad": {"almendra_sana": sana, "pasilla": pasilla, "broca": broca},
+                          "factor_rendimiento": factor, "precio_base": precio}
 
             def vender_cafe():
                 r = api.post("/ventas-cafe", datos)
                 ui.foto_nueva("vc")
                 return r
             ui.enviar(vender_cafe, exito=f"Registro guardado: venta de café por {ui.pesos(valor_total)}",
-                      limpiar=["vc_almacen", "vc_sacos", "vc_brutos", "vc_destare", "vc_pergamino", "vc_sana",
+                      limpiar=["vc_almacen", "vc_sacos", "vc_brutos", "vc_destare", "vc_netos", "vc_pergamino", "vc_sana",
                                "vc_pasilla", "vc_broca", "vc_factor", "vc_precio", "vc_total",
-                               "vc_pedido", "vc_comprobante"])
+                               "vc_puntos", "vc_humedad", "vc_por_kg", "vc_por_arroba",
+                               "vc_pedido", "vc_comprobante", "vc_documento"])
 
     st.subheader(f"Últimos {ULTIMOS} recibos")
     ventas = recientes("/ventas-cafe")
     if ventas:
-        ui.tabla(pd.DataFrame([{
-            "Fecha": ui.fecha_corta(ui.a_fecha(v["fecha"])), "Almacén": v["almacen"],
-            "Producto": PRODUCTOS[v["tipo_producto"]], "Sacos": v["sacos"], "Kg netos": v["kg_netos"],
-            "Pergamino eq.": v["kg_pergamino_equivalente"], "Factor": v["factor_rendimiento"],
-            "Valor total": v["valor_total"]} for v in ventas]),
-            dinero=["Valor total"], kilos=["Kg netos", "Pergamino eq."], cifras=["Factor"])
+        ui.tabla_con_acciones([{
+            "Fecha": ui.a_fecha(v["fecha"]), "Almacén": v["almacen"], "Producto": PRODUCTOS[v["tipo_producto"]],
+            "Sacos": v["sacos"], "Kg netos": v["kg_netos"], "Valor total": v["valor_total"]} for v in ventas],
+            formato={"Fecha": ui.fecha_corta, "Kg netos": ui.kg, "Valor total": ui.pesos},
+            acciones=corregir.acciones("venta", ventas), clave="ventas")
         total_recientes(ventas, "valor_total")
     else:
         ui.sin_datos("Sin recibos de café registrados.")
+
+# ═══ RECIBOS DE LA COOPERATIVA (desde las fotos) ══════════════════════════════
+with recibos_tab:
+    recibos.pestana()
+    corregir.ultimos_pagos()
 
 # ═══ VENTA DE PLÁTANO ══════════════════════════════════════════════════════════
 with platano_tab:
@@ -235,3 +295,6 @@ with gasto_tab:
         total_recientes(gastos, "valor")
     else:
         ui.sin_datos("Sin gastos registrados.")
+
+corregir.ventana()      # si hay un recibo abierto para corregir o para anular (nunca los dos)
+anular.ventana()

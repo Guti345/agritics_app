@@ -75,7 +75,7 @@ with cafe_tab:
                         hovertemplate="%{customdata}: %{y:,.1f} kg", legendgroup=producto)
         recibos["fecha"] = pd.to_datetime(recibos["fecha"])
         for producto in ("pergamino", "mojado", "pasilla"):
-            r = recibos[recibos["tipo_producto"] == producto].sort_values("fecha")
+            r = recibos[(recibos["tipo_producto"] == producto) & recibos["factor_rendimiento"].notna()].sort_values("fecha")
             if r.empty:
                 continue
             fig.add_scatter(x=r["fecha"], y=r["factor_rendimiento"], yaxis="y2", mode="lines+markers",
@@ -84,13 +84,14 @@ with cafe_tab:
                                       width=2, dash="solid" if producto != "pasilla" else "dot"),
                             marker=dict(size=9, symbol=g.SIMBOLO_PRODUCTO[producto], line=dict(color="#FFFFFF", width=2)),
                             hovertemplate="Factor %{y:,.1f}")
-        factores = recibos["factor_rendimiento"]
+        factores = recibos["factor_rendimiento"].dropna().astype(float)     # la pasilla no trae factor
+        rango = ([max(60, 10 * (factores.min() // 10) - 10), min(160, 10 * (factores.max() // 10) + 10)]
+                 if len(factores) else [60, 160])
         fig.update_layout(
             barmode="stack", hovermode="closest",
             yaxis=dict(title_text="kg vendidos por semana"),
             yaxis2=dict(title_text="Factor de rendimiento (cada recibo)", overlaying="y", side="right",
-                        showgrid=False, dtick=10, tickformat=".0f",
-                        range=[max(60, 10 * (factores.min() // 10) - 10), min(160, 10 * (factores.max() // 10) + 10)]),
+                        showgrid=False, dtick=10, tickformat=".0f", range=rango),
         )
         g.tema(fig, alto=420)
         fig.update_layout(yaxis_title_text="kg vendidos por semana",

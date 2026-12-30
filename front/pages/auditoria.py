@@ -11,7 +11,7 @@ import ui
 
 COLECCIONES = {"labor_diaria": "Labor diaria", "lotes": "Lotes", "labores": "Labores",
                "trabajadores": "Trabajadores", "insumos": "Insumos", "unidades": "Unidades",
-               "venta_cafe": "Venta de café", "venta_platano": "Venta de plátano", "compra_insumo": "Compra de insumos",
+               "venta_cafe": "Venta de café", "pagos_cooperativa": "Pagos de la Cooperativa", "venta_platano": "Venta de plátano", "compra_insumo": "Compra de insumos",
                "gasto": "Gastos", "movimiento_caja": "Caja", "cosecha_platano": "Cosecha de plátano",
                "lluvia": "Lluvia", "pool_semana": "Pool", "usuarios": "Usuarios", "cierres": "Pagos de nómina"}
 
@@ -19,6 +19,8 @@ COLECCIONES = {"labor_diaria": "Labor diaria", "lotes": "Lotes", "labores": "Lab
 def texto(v) -> str:
     if v is None:
         return "—"
+    if isinstance(v, bool):
+        return "Sí" if v else "No"
     if isinstance(v, float):
         return ui.numero(v, 2).removesuffix(",00")
     return str(v)
@@ -54,6 +56,7 @@ st.dataframe(pd.DataFrame({
     "Fecha": vista["momento"], "Usuario": vista["usuario"],
     "Registro": vista["coleccion"].map(lambda c: COLECCIONES.get(c, c)), "Campo": vista["campo"],
     "Antes": vista["valor_anterior"].map(texto), "Después": vista["valor_nuevo"].map(texto),
+    "Registro anulado": vista["registro_anulado"].map(lambda m: f"Anulado: {m}" if isinstance(m, str) else ""),
     "Id del registro": vista["documento_id"],
 }), hide_index=True)
 st.caption(f"{len(vista)} de {len(df)} correcciones cargadas (las últimas 1.000), más recientes primero.")

@@ -5,6 +5,10 @@ Reutiliza, sin duplicar:
                           PACTADO / ANTICIPOS_TOTAL (valor de cada labor)
   * reglas/caja.py     -> calcular_saldo() (saldo inicial y advertencias de doble conteo)
   * reglas/cortes.py   -> preview() (cuadres de jornales y de café de la semana)
+  * reglas/pagos_cooperativa.py -> cuentas_cafe() (ventas registradas, pagos recibidos y pendiente)
+
+El café tiene dos fechas y dos valores, y no se mezclan: la VENTA (venta_cafe) mide lo producido y vendido (R1 y el
+estimado por lote); el PAGO (pagos_cooperativa, neto) es la plata que entra (caja, R2, margen y ROI).
 
 "Recolección de café" = labores del catálogo con unidad_avance "kg" y cultivo "cafe";
 su `avance` son los kg de cereza recogidos.
@@ -26,15 +30,18 @@ from back.app.database import (
     LLUVIA,
     LOTES,
     MOVIMIENTO_CAJA,
+    PAGOS_COOPERATIVA,
     POOL_SEMANA,
     TRABAJADORES,
     VENTA_CAFE,
     VENTA_PLATANO,
 )
+from back.app.reglas.anulacion import ANULABLES, VIGENTE
 from back.app.reglas.caja import calcular_saldo
 from back.app.reglas.cortes import preview
 from back.app.reglas.errores import datos_invalidos
 from back.app.reglas.nomina import ANTICIPOS_TOTAL, PACTADO, nomina, nomina_por_dia, rango_semana
+from back.app.reglas.pagos_cooperativa import cuentas_cafe
 from back.app.reglas.semana import semana_iso
 from back.app.schemas import BOGOTA, SALEN_DE_CAJA, fmt_num, hoy
 
@@ -147,7 +154,7 @@ async def r1_produccion(db: AsyncIOMotorDatabase, desde: date | None, hasta: dat
     def kg_tipo(tipo):
         return {"$sum": {"$cond": [{"$eq": ["$tipo_producto", tipo]}, "$kg_netos", 0]}}
     ventas = (await db[VENTA_CAFE].aggregate([
-        {"$match": {"fecha": _rango(desde, hasta)}},
+        {"$match": {"fecha": _rango(desde, hasta), **VIGENTE}},
         {"$facet": {
             "recibos": [
                 {"$project": {"_id": 0, "id": "$_id", "fecha": 1, "semana": SEMANA_DE("$fecha"), "tipo_producto": 1, "kg_netos": 1,
@@ -188,16 +195,18 @@ def _proyectar(tipo: str, categoria, descripcion, valor, orden: int) -> dict:
 
 
 async def lineas_caja(db: AsyncIOMotorDatabase, desde: date, hasta: date) -> list[dict]:
-    """Formato largo: cada venta, gasto, compra y movimiento de caja del rango (un solo
-    pipeline con $unionWith) + una línea de nómina causada por día (reglas/nomina.py)."""
+    """Formato largo: cada pago de la Cooperativa, venta de plátano, gasto, compra y movimiento de caja del rango
+    (un solo pipeline con $unionWith) + una línea de nómina causada por día (reglas/nomina.py)."""
     en_rango = {"$match": {"fecha": _rango(desde, hasta)}}
     menos = lambda campo: {"$multiply": [campo, -1]}  # noqa: E731
-    lineas = await db[VENTA_CAFE].aggregate([
+    cuantos = {"$size": "$pedidos"}
+    lineas = await db[PAGOS_COOPERATIVA].aggregate([
         en_rango,
+        {"$match": VIGENTE},
         _proyectar("ingreso", {"$literal": "cafe"},
-                   {"$concat": ["Venta de café ", "$tipo_producto",
-                                {"$cond": [{"$ifNull": ["$id_comprobante", False]}, {"$concat": [" (", "$id_comprobante", ")"]}, ""]}]},
-                   "$valor_total", 1),
+                   {"$concat": ["Pago de la Cooperativa ", "$numero_comprobante", " (", {"$toString": cuantos},
+                                {"$cond": [{"$eq": [cuantos, 1]}, " pedido)", " pedidos)"]}]},
+                   "$valor_neto_pagado", 1),
         {"$unionWith": {"coll": VENTA_PLATANO, "pipeline": [
             en_rango, _proyectar("ingreso", {"$literal": "platano"}, {"$concat": ["Venta de plátano a ", "$comprador"]}, "$valor_total", 1)]}},
         {"$unionWith": {"coll": GASTO, "pipeline": [
@@ -290,7 +299,7 @@ async def r2_flujo_caja(db: AsyncIOMotorDatabase, desde: date | None, hasta: dat
         l["saldo"] = saldo
     semanas, meses, anios, total = _periodos(desde, hasta, lineas)
     return {"desde": desde, "hasta": hasta, "saldo_inicial": saldo_inicial, "saldo_final": saldo,
-            "semanas": semanas, "meses": meses, "anios": anios, "total": total,
+            "cafe": await cuentas_cafe(db, _utc(desde), _utc(hasta)), "semanas": semanas, "meses": meses, "anios": anios, "total": total,
             "detalle": lineas if detalle else [],
             "advertencias": (await calcular_saldo(db, desde, hasta))["advertencias"]}
 
@@ -454,6 +463,8 @@ async def adopcion_digital(db: AsyncIOMotorDatabase, desde: date, hasta: date) -
             ini = datetime(desde.year, desde.month, desde.day, tzinfo=BOGOTA)
             filtro = {campo: {"$gte": ini, "$lt": datetime(hasta.year, hasta.month, hasta.day, tzinfo=BOGOTA) + timedelta(days=1)}}
             evento = {"$dateToString": {"format": "%Y-%m-%d", "date": f"${campo}", "timezone": "-05:00"}}
+        if coleccion in ANULABLES:
+            filtro |= VIGENTE
         r = await db[coleccion].aggregate([
             {"$match": filtro},
             {"$group": {"_id": None, "n": {"$sum": 1}, "mismo": {"$sum": {"$cond": [{"$eq": [evento, captura]}, 1, 0]}}}},
@@ -477,7 +488,7 @@ async def kpis(db: AsyncIOMotorDatabase, semana: str | None, desde: date | None 
 
     Solo en modo rango, por lote, valores ESTIMADOS (la finca vende el café por recibo a
     nivel finca, no por lote):
-      * ingreso_estimado = ventas de café del rango repartidas por la participación del
+      * ingreso_estimado = ventas de café del rango (no los pagos, que llegan después) repartidas por la participación del
         lote en los kg de cereza recogidos en el rango (la suma de los lotes da lo vendido;
         sin cosecha en el rango queda en 0) + kg de plátano del lote x precio promedio del kg
         de plátano vendido en el rango (0 si no hubo ventas).
@@ -503,7 +514,7 @@ async def kpis(db: AsyncIOMotorDatabase, semana: str | None, desde: date | None 
               "kg_platano": platano.get(l["_id"], {}).get("kg", 0),
               "racimos": platano.get(l["_id"], {}).get("racimos", 0)} for l in lotes]
     if rango:
-        await _estimados_por_lote(db, ini, fin, filas, flujo["total"]["ingresos"]["cafe"], produccion["finca"]["kg"])
+        await _estimados_por_lote(db, ini, fin, filas, flujo["cafe"]["ventas_registradas"]["valor"], produccion["finca"]["kg"])
     resultado = {
         "semana": semana,
         "ingresos_semana": flujo["total"]["ingresos"]["total"],

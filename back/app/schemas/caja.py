@@ -46,12 +46,12 @@ class ComponenteSaldo(BaseModel):
 
 
 class CajaSaldoResponse(BaseModel):
-    """Saldo = ventas de café + ventas de plátano - gastos - compras de insumos
+    """Saldo = pagos de la Cooperativa (netos) + ventas de plátano - gastos - compras de insumos
     - nómina causada + movimientos de caja (aportes, préstamos recibidos y ajustes suman;
     retiros, abonos a deudas y pagos de intereses restan)."""
     desde: date | None = None
     hasta: date
-    ventas_cafe: ComponenteSaldo
+    pagos_cooperativa: ComponenteSaldo
     ventas_platano: ComponenteSaldo
     gastos: ComponenteSaldo
     gastos_por_categoria: dict[str, float]

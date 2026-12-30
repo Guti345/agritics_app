@@ -3,10 +3,11 @@ import unicodedata
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi.responses import FileResponse
 
-from back.app.auth import ADMIN_O_MAYORDOMO
+from back.app.auth import ADMIN, ADMIN_O_MAYORDOMO
 from back.app.reglas.errores import datos_invalidos
-from back.app.reglas.fotos import FOTOS_DIR
+from back.app.reglas.fotos import FOTOS_DIR, RAIZ, exigir_foto
 from back.app.schemas import FotoSubidaResponse, ahora
 
 router = APIRouter(prefix="/uploads", tags=["Fotos"])
@@ -55,3 +56,13 @@ async def subir_foto(archivo: UploadFile = File(...), _: dict = Depends(ADMIN_O_
     with open(FOTOS_DIR / final, "xb") as f:  # "x": nunca sobrescribe una foto existente
         f.write(contenido)
     return FotoSubidaResponse(ruta=f"fotos/{final}")
+
+
+@router.get("/foto", response_class=FileResponse, summary="Ver una foto ya subida")
+async def ver_foto(foto_ruta: str, _: dict = Depends(ADMIN)):
+    """Solo administrador y superusuario: los recibos traen datos personales. En fotos/ también quedan las lecturas
+    sin confirmar; esas no se entregan."""
+    if Path(foto_ruta).suffix.lower() not in EXTENSIONES:
+        raise datos_invalidos(f"'{foto_ruta}' no es una foto")
+    exigir_foto(foto_ruta)
+    return FileResponse(RAIZ / foto_ruta, headers={"Cache-Control": "private, no-store"})

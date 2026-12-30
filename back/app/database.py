@@ -52,10 +52,13 @@ POOL_SEMANA = "pool_semana"
 COSECHA_PLATANO = "cosecha_platano"
 VENTA_PLATANO = "venta_platano"
 VENTA_CAFE = "venta_cafe"
+PAGOS_COOPERATIVA = "pagos_cooperativa"
 COMPRA_INSUMO = "compra_insumo"
 GASTO = "gasto"
 MOVIMIENTO_CAJA = "movimiento_caja"
 LLUVIA = "lluvia"
+# Qué leyó el OCR en cada recibo y con qué registro quedó (trazabilidad)
+OCR_LECTURAS = "ocr_lecturas"
 # Cortes de nómina: periodos cerrados dentro de la semana ISO
 CIERRES = "cierres"
 # Correcciones (nada se borra: los cambios quedan aquí)
@@ -64,7 +67,7 @@ AUDITORIA = "auditoria"
 COLECCIONES = (
     LOTES, LABORES, TRABAJADORES, INSUMOS, UNIDADES, USUARIOS,
     LABOR_DIARIA, POOL_SEMANA, COSECHA_PLATANO, VENTA_PLATANO, VENTA_CAFE,
-    COMPRA_INSUMO, GASTO, MOVIMIENTO_CAJA, LLUVIA, CIERRES, AUDITORIA,
+    PAGOS_COOPERATIVA, COMPRA_INSUMO, GASTO, MOVIMIENTO_CAJA, LLUVIA, OCR_LECTURAS, CIERRES, AUDITORIA,
 )
 
 # --- Cliente ----------------------------------------------------------------

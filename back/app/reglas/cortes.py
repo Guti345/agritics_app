@@ -25,6 +25,7 @@ from back.app.database import (
     VENTA_CAFE,
     VENTA_PLATANO,
 )
+from back.app.reglas.anulacion import VIGENTE
 from back.app.reglas.errores import conflicto, datos_invalidos, no_encontrado
 from back.app.reglas.nomina import anticipos_acumulados, pago_de_corte, rango_semana, valor_pactado
 from back.app.schemas import CorteCreate, ahora, fmt_num, fmt_pesos, hoy
@@ -216,8 +217,9 @@ async def preview(db: AsyncIOMotorDatabase, semana: str) -> dict:
                          key=lambda x: x["nombre"].lower())
 
     en_semana = {"fecha": {"$gte": _utc(lunes), "$lte": _utc(domingo)}}
-    ventas_cafe = await _sumar(db, VENTA_CAFE, "valor_total", en_semana, kg="kg_netos")
-    pergamino = (await _sumar(db, VENTA_CAFE, "kg_pergamino_equivalente", en_semana))["valor"]
+    cafe_vigente = {**en_semana, **VIGENTE}
+    ventas_cafe = await _sumar(db, VENTA_CAFE, "valor_total", cafe_vigente, kg="kg_netos")
+    pergamino = (await _sumar(db, VENTA_CAFE, "kg_pergamino_equivalente", cafe_vigente))["valor"]
     ventas_platano = await _sumar(db, VENTA_PLATANO, "valor_total", en_semana, kg="kg")
     gastos = await _sumar(db, GASTO, "valor", en_semana)
 

@@ -31,8 +31,8 @@ class ReciboCafe(BaseModel):
     semana: str
     tipo_producto: str
     kg_netos: float
-    kg_pergamino_equivalente: float
-    factor_rendimiento: float
+    kg_pergamino_equivalente: float | None = None      # el recibo de pasilla no los trae
+    factor_rendimiento: float | None = None
     valor_total: float
     id_comprobante: str | None = None
 
@@ -89,7 +89,7 @@ class R1ProduccionResponse(BaseModel):
 # ─── R2: flujo de caja ───
 
 class IngresosPeriodo(BaseModel):
-    cafe: float = 0
+    cafe: float = 0                         # pagos de la Cooperativa (netos), en la fecha del pago
     platano: float = 0
     total: float = 0
 
@@ -138,11 +138,30 @@ class LineaCaja(BaseModel):
     saldo: float               # saldo de caja después de esta línea
 
 
+class MontoCafe(BaseModel):
+    registros: int
+    valor: float
+
+
+class CuentasCafe(BaseModel):
+    """La cuenta del café del periodo: por cobrar al empezar + ventas registradas = pagos recibidos + descuentos
+    aplicados + pendiente (+ diferencia, que solo existe si hay pagos sin su venta o por otro valor)."""
+    por_cobrar_al_empezar: MontoCafe   # ventas de antes del periodo que al empezar seguían sin pago
+    ventas_registradas: MontoCafe      # ventas con fecha en el periodo; no son plata en caja
+    pagos_recibidos: MontoCafe         # pagos con fecha en el periodo, netos: lo que entró a la caja
+    descuentos_aplicados: float        # lo que la Cooperativa descontó en esos pagos
+    pendiente: MontoCafe               # todo lo que al cierre seguía sin pago, al valor de la venta
+    pendiente_anterior: MontoCafe      # la parte del pendiente que es de antes del periodo
+    diferencia: float
+    pedidos_sin_venta: list[str]
+
+
 class R2FlujoCajaResponse(BaseModel):
     desde: date
     hasta: date
     saldo_inicial: float
     saldo_final: float
+    cafe: CuentasCafe
     semanas: list[PeriodoFlujo]
     meses: list[PeriodoFlujo]
     anios: list[PeriodoFlujo]

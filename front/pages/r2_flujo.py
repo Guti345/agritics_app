@@ -46,6 +46,38 @@ with m3:
             + "".join(f"<p><span>{n}</span><span>{ui.pesos(v)}</span></p>" for n, v in desglose) + "</div>")
 m4.metric("Saldo final", ui.pesos(r2["saldo_final"]), border=True)
 
+# ── café: vendido, pagado y por cobrar ──
+st.subheader("Café: lo vendido y lo que pagó la Cooperativa")
+cafe = r2["cafe"]
+inicial, vendido, pagado, pendiente, anterior = (cafe[c] for c in (
+    "por_cobrar_al_empezar", "ventas_registradas", "pagos_recibidos", "pendiente", "pendiente_anterior"))
+recibos = lambda n: f"{ui.numero(n)} {'recibo' if n == 1 else 'recibos'}"  # noqa: E731
+c1, c2, c3, c4 = st.columns(4)
+c1.metric(f"Ventas registradas ({recibos(vendido['registros'])})", ui.pesos(vendido["valor"]), border=True,
+          height="stretch", help="Recibos de compraventa con fecha en el rango. No es plata en caja hasta que la pagan.")
+c2.metric(f"Pagos recibidos ({ui.numero(pagado['registros'])} {'pago' if pagado['registros'] == 1 else 'pagos'})",
+          ui.pesos(pagado["valor"]), border=True, height="stretch",
+          help="El neto: lo que entró a la caja, el día del pago. Es lo único del café que suma al margen.")
+c3.metric("Descuentos aplicados en los pagos", ui.pesos(cafe["descuentos_aplicados"]), border=True, height="stretch",
+          help="Lo que la Cooperativa descontó al pagar: contribución, retención y demás.")
+c4.metric(f"Pendiente de cobro ({recibos(pendiente['registros'])})", ui.pesos(pendiente["valor"]), border=True,
+          height="stretch", help=f"Ventas que al {ui.fecha_corta(hasta)} no estaban en ningún pago, al valor de la venta. "
+                                 "Al pagarlas, la Cooperativa les aplicará sus descuentos.")
+izquierda = ((f"{ui.pesos(inicial['valor'])} por cobrar al empezar ({recibos(inicial['registros'])}) + "
+              if inicial["registros"] else "") + f"{ui.pesos(vendido['valor'])} de ventas")
+derecha = (f"{ui.pesos(pagado['valor'])} de pagos + {ui.pesos(cafe['descuentos_aplicados'])} de descuentos + "
+           f"{ui.pesos(pendiente['valor'])} pendientes"
+           + (f" (incluye {ui.pesos(anterior['valor'])} de {recibos(anterior['registros'])} de antes del rango)"
+              if anterior["registros"] else ""))
+if not cafe["diferencia"]:
+    st.caption(f":material/check: La cuenta cierra: {izquierda} = {derecha}.")
+else:
+    sin_venta = cafe["pedidos_sin_venta"]
+    st.warning(f"La cuenta del café no cierra por {ui.pesos(abs(cafe['diferencia']))}: {izquierda}, frente a {derecha}. "
+               + (f"Hay pagos de pedidos sin su venta registrada: {', '.join(sin_venta)}." if sin_venta else
+                  "Hay pagos por un valor distinto al de su venta, o con fecha anterior a ella."),
+               icon=":material/warning:")
+
 # ── (a) ingresos vs. gastos por semana, margen y capital aparte ──
 st.subheader("Ingresos vs. gastos por semana")
 semanas = r2["semanas"]

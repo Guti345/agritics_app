@@ -12,3 +12,4 @@ class AuditoriaResponse(Salida):
     campo: str
     valor_anterior: Libre = None
     valor_nuevo: Libre = None
+    registro_anulado: str | None = None         # el motivo, si el registro (venta de café o pago) está anulado hoy

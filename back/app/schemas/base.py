@@ -7,7 +7,7 @@ from bson import ObjectId
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from .tiempo import BOGOTA
-from .campos import FechaHoraOut, OidOut
+from .campos import FechaHoraOut, OidOut, Texto
 
 
 def _a_mongo(v: Any, clave: str = "") -> Any:
@@ -47,6 +47,18 @@ class SalidaCaptura(Salida):
     """Registros de operación: quién y cuándo se capturó (lo pone el servidor)."""
     registrado_por: str
     fecha_captura: FechaHoraOut
+
+
+class SalidaAnulable(SalidaCaptura):
+    """Un registro que se puede anular: sigue guardado, pero no cuenta en ninguna parte."""
+    anulado: bool = False
+    motivo_anulacion: str | None = None
+    anulado_por: str | None = None
+    fecha_anulacion: FechaHoraOut | None = None
+
+
+class AnularIn(Entrada):
+    motivo: Texto
 
 
 def modelo_parcial(create: type[BaseModel], campos: list[str] | None = None, nombre: str | None = None):

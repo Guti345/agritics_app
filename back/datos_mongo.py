@@ -65,7 +65,13 @@ Conversión y ventas de café
   - Venta a la Cooperativa cada 1-3 semanas (2 por semana en pico), 2-8 sacos de ~62 kg. [Dueño]
   - Factor de rendimiento 100-105 (kg de pergamino seco por saco de 70 kg de excelso). [Dueño]
   - Precio por carga (125 kg pergamino seco eq.) $1.400.000-$1.900.000 según el mes (PRECIO_CARGA). [Dueño]
-  - Descuentos del recibo: contribución cafetera 3 %, retención 0,5 %, broca >5 %: 0,6 % por punto. [Supuesto]
+  - Descuento del recibo: broca >5 %, 0,6 % por punto.                             [Supuesto]
+  - Pago de la Cooperativa: uno por semana de ventas, 3-7 días después de la última (nunca en domingo), con
+    contribución cafetera 3 % y retención 0,5 % del valor del café antes del descuento por broca. La plata entra a
+    la caja ese día, no el de la venta.                                             [Supuesto]
+  - Quedan sin pagar, para que se vea lo pendiente de cobro: las ventas de la W46 y una de la W41 que su pago
+    no incluyó.                                                                     [Dueño / Supuesto]
+  - Ventas y pagos llevan un documento de caficultor que se nota inventado (CAFICULTOR).
   - Broca 3-22 % (más alta en el valle).                                          [Dueño]
 Plátano                                                                         [Dueño]
   - Cosecha y venta el mismo día, 1-2 veces por semana: 300-1.200 kg, 25-100 racimos, 70-85 % primera.
@@ -122,6 +128,7 @@ from pymongo.errors import BulkWriteError  # noqa: E402
 
 from back.app import database as db  # noqa: E402
 from back.app.auth import hashear_clave  # noqa: E402
+from back.app.reglas.anulacion import NUEVO  # noqa: E402
 from back.app.reglas.fotos import FOTOS_DIR  # noqa: E402
 from back.app.reglas.semana import semana_iso  # noqa: E402
 from back.app.schemas import (  # noqa: E402
@@ -135,6 +142,7 @@ from back.app.schemas import (  # noqa: E402
     LluviaCreate,
     LoteCreate,
     MovimientoCajaCreate,
+    PagoCooperativaCreate,
     PoolSemanaCreate,
     TrabajadorCreate,
     UnidadCreate,
@@ -161,6 +169,9 @@ DIAS_PLATANO_DEMO = (1, 4)               # martes y viernes, como el seed en cos
 NOTA_APORTE_DEMO = "Aporte de la familia para la nómina de noviembre"
 P_CAPTURA_TARDE = 0.175                  # de lunes a viernes -> ~85 % del total el mismo día
 
+SEMANAS_SIN_PAGO = {46}         # sus ventas de café siguen por cobrar
+SEMANA_PAGO_INCOMPLETO = 41     # el pago de esta semana dejó por fuera su última venta
+CAFICULTOR = "SIMULADO"         # documento en las ventas y pagos de la demo: a propósito, no parece una cédula
 FOTO_RECIBO = "fotos/placeholder_recibo.jpg"
 FOTO_PLUVIOMETRO = "fotos/placeholder_pluviometro.jpg"
 FOTO_COMPROBANTE = "fotos/placeholder_comprobante.jpg"
@@ -353,6 +364,7 @@ class Mundo:
         self.inv_pasilla = 0.0
         self.semanas_desde_venta = 0
         self.recibo = 0
+        self.descuentos_del_pago: dict[str, dict[str, float]] = {}     # número de pedido -> lo que descuenta su pago
         self.consumo: dict[str, float] = {}
         self.anticipos = 0
         self.cola_ferti: dict = {}
@@ -852,21 +864,49 @@ class Mundo:
             factor = round(max(100, min(105, 100 + (broca - 3) / 19 * 5 + self.r.uniform(-0.6, 0.6))), 1)
             precio = redondo(PRECIO_CARGA[dia.month] * self.r.uniform(0.98, 1.02), 1000)
         bruto = eq / 125 * precio
-        descuentos = [{"concepto": "Contribución cafetera", "valor": round(bruto * 0.03)},
-                      {"concepto": "Retención en la fuente", "valor": round(bruto * 0.005)}]
+        descuentos = []
         if broca > 5 and tipo != "pasilla":
             descuentos.append({"concepto": "Descuento por broca", "valor": round(bruto * (broca - 5) * 0.006)})
         valor = round(bruto - sum(d["valor"] for d in descuentos))
+        pedido = f"P-26-{self.recibo:04d}"
+        del_pago = {"Contribución cafetera": round(bruto * 0.03), "Retención en la fuente": round(bruto * 0.005)}
+        self.descuentos_del_pago[pedido] = del_pago
         doc = VentaCafeCreate(
             fecha=dia, almacen="Cooperativa · punto de compra Neira", tipo_producto=tipo, sacos=sacos,
             kg_brutos=kg_brutos, destare=destare, kg_netos=kg_netos, kg_pergamino_equivalente=eq,
             analisis_calidad={"almendra_sana": almendra, "pasilla": pasilla, "broca": broca},
             factor_rendimiento=factor, precio_base=precio, descuentos=descuentos, valor_total=valor,
-            numero_pedido=f"P-26-{self.recibo:04d}", id_comprobante=f"REC-2026-{self.recibo:04d}",
+            numero_pedido=pedido, id_comprobante=f"REC-2026-{self.recibo:04d}", caficultor_documento=CAFICULTOR,
             foto_ruta=FOTO_RECIBO).a_mongo()
-        self.agregar(db.VENTA_CAFE, doc, registrado_por="jaime", fecha_captura=self.captura(dia, 15, self.r.randint(0, 40)))
-        self.saldo += valor
+        self.agregar(db.VENTA_CAFE, {**doc, **NUEVO}, registrado_por="jaime", fecha_captura=self.captura(dia, 15, self.r.randint(0, 40)))
+        # self.saldo solo decide aportes y retiros mientras se simula, y cuenta el café como cobrado al vender. La
+        # caja de verdad, con cada pago en su fecha, la rehace garantizar_caja.
+        self.saldo += valor - sum(del_pago.values())
         self.gasto(dia, "transporte", self.r.uniform(60000, 140000), f"Flete a la Cooperativa ({sacos} sacos)", h=16)
+
+    def pagos_cooperativa(self):
+        """Un pago por semana de ventas. Lleva su propio azar: agregarlo no mueve ningún otro dato simulado."""
+        azar = random.Random(SEMILLA + 1)
+        por_semana: dict[int, list[dict]] = {}
+        for v in self.docs[db.VENTA_CAFE]:
+            por_semana.setdefault(v["fecha"].isocalendar().week, []).append(v)
+        for semana, ventas in sorted(por_semana.items()):
+            if semana == SEMANA_PAGO_INCOMPLETO:
+                ventas = ventas[:-1]
+            if semana in SEMANAS_SIN_PAGO or not ventas:
+                continue
+            dia = ventas[-1]["fecha"].date() + timedelta(days=azar.randint(3, 7))
+            dia += timedelta(days=dia.weekday() == 6)
+            descuentos = [{"concepto": c, "valor": sum(self.descuentos_del_pago[v["numero_pedido"]][c] for v in ventas)}
+                          for c in ("Contribución cafetera", "Retención en la fuente")]
+            bruto, total = sum(v["valor_total"] for v in ventas), sum(d["valor"] for d in descuentos)
+            doc = PagoCooperativaCreate(
+                fecha=dia, numero_comprobante=f"PAGO-2026-{len(self.docs[db.PAGOS_COOPERATIVA]) + 1:04d}",
+                caficultor_documento=CAFICULTOR, forma_pago="Efectivo",
+                pedidos=[{"numero_pedido": v["numero_pedido"], "valor": v["valor_total"]} for v in ventas],
+                descuentos=descuentos, valor_bruto=bruto, total_descuentos=total, valor_neto_pagado=bruto - total,
+                foto_ruta=FOTO_RECIBO).a_mongo()
+            self.agregar(db.PAGOS_COOPERATIVA, {**doc, **NUEVO}, registrado_por="jaime", fecha_captura=en(dia, 16, azar.randint(0, 40)))
 
     # ── gastos recurrentes ──
     def gastos_del_dia(self, dia: date):
@@ -1100,6 +1140,7 @@ class Mundo:
         self.plan_platano()
         for s in self.semanas:
             self.semana(s)
+        self.pagos_cooperativa()
         self.garantizar_caja()
         for nombre, d in self.insumos.items():      # stock final = arranque + compras - consumos
             d["stock_actual"] = round(self.stock[nombre], 2)
@@ -1119,13 +1160,15 @@ def fotos_de_prueba() -> list[Path]:
 
 def flujo_diario(docs: dict) -> dict[date, float]:
     """Movimiento neto de caja por día, con las reglas de la API (reglas/caja.py y reglas/nomina.py):
-    ventas +, gastos y compras -, nómina causada en la fecha de cada labor completada (y los anticipos
-    de contratos abiertos en su día), aportes y ajustes con su signo, retiros -."""
+    pagos de la Cooperativa y ventas de plátano +, gastos y compras -, nómina causada en la fecha de cada
+    labor completada (y los anticipos de contratos abiertos en su día), aportes y ajustes con su signo, retiros -."""
     neto: dict[date, float] = {}
 
     def sumar(dia: date, valor: float):
         neto[dia] = neto.get(dia, 0.0) + valor
-    for v in docs[db.VENTA_CAFE] + docs[db.VENTA_PLATANO]:
+    for p in docs[db.PAGOS_COOPERATIVA]:
+        sumar(p["fecha"].date(), p["valor_neto_pagado"])
+    for v in docs[db.VENTA_PLATANO]:
         sumar(v["fecha"].date(), v["valor_total"])
     for g in docs[db.GASTO] + docs[db.COMPRA_INSUMO]:
         sumar(g["fecha"].date(), -g["valor"])
@@ -1143,7 +1186,8 @@ def flujo_diario(docs: dict) -> dict[date, float]:
 def resumen_previsto(m: Mundo) -> dict:
     d = m.docs
     nomina = sum(Mundo.pactado(x) for x in d[db.LABOR_DIARIA] if x["completada"])
-    ingresos = sum(v["valor_total"] for v in d[db.VENTA_CAFE] + d[db.VENTA_PLATANO])
+    ingresos = (sum(p["valor_neto_pagado"] for p in d[db.PAGOS_COOPERATIVA])
+                + sum(v["valor_total"] for v in d[db.VENTA_PLATANO]))
     gastos = sum(g["valor"] for g in d[db.GASTO]) + sum(c["valor"] for c in d[db.COMPRA_INSUMO]) + nomina
     saldo, minimo = 0.0, (None, float("inf"))
     for dia, valor in sorted(flujo_diario(d).items()):
@@ -1218,6 +1262,10 @@ async def resumen_final(base) -> None:
     print(f"  kg de café cereza: {kg_cafe:,.0f} | kg de plátano: {kg_platano:,.0f}".replace(",", "."))
     t = flujo["total"]
     print(f"  ingresos {pesos(t['ingresos']['total'])} - gastos {pesos(t['gastos']['total'])} = MARGEN DEL AÑO {pesos(t['margen'])}")
+    cafe = flujo["cafe"]
+    print(f"  café: {cafe['ventas_registradas']['registros']} ventas por {pesos(cafe['ventas_registradas']['valor'])} | "
+          f"{cafe['pagos_recibidos']['registros']} pagos, neto {pesos(cafe['pagos_recibidos']['valor'])} | por cobrar: "
+          f"{cafe['pendiente']['registros']} ventas por {pesos(cafe['pendiente']['valor'])}")
     print(f"  capital: aportes {pesos(t['capital']['aportes'])}, retiros {pesos(t['capital']['retiros'])}, ajustes {pesos(t['capital']['ajustes'])}")
     print(f"  saldo de caja al {HOY_DEMO}: {pesos(saldo['saldo'])}")
     detalle = (await r2_flujo_caja(base, date(2026, 1, 1), HOY_DEMO, detalle=True))["detalle"]

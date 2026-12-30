@@ -437,3 +437,6 @@ venv/
 # Fotos que sube la app (la carpeta se conserva en el repo con .gitkeep)
 fotos/*
 !fotos/.gitkeep
+
+# Respaldos de la base y las fotos (datos personales: nunca van a git)
+respaldos/
